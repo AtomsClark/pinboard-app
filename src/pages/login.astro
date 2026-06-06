@@ -1,0 +1,85 @@
+---
+import Base from '../layouts/Base.astro';
+const next = Astro.url.searchParams.get('next') ?? '';
+const inviteParam = Astro.url.searchParams.get('invite') ?? '';
+const sent = Astro.url.searchParams.get('sent') === '1';
+const error = Astro.url.searchParams.get('error') ?? '';
+const stubLink = Astro.url.searchParams.get('stub') ?? '';
+
+// When a sharer passes ?invite=<code>, render social-card meta so SMS/iMessage
+// link unfurls show a real preview with the invite-themed image.
+const ogProps = inviteParam ? {
+  ogTitle: "you're invited to Pinboard",
+  ogDescription: 'an invite-only corkboard for sf events. click to claim your spot.',
+  ogImage: '/og-invite.jpg',
+} : {};
+const errMsg = error === 'invite-required'
+  ? 'this address isn\'t on the list yet — paste an invite code, or request access below.'
+  : error === 'invite-bad'
+  ? 'that invite code is invalid, expired, or used up.'
+  : error === 'token-bad'
+  ? 'that sign-in link is invalid or already used.'
+  : error === 'send-failed'
+  ? 'couldn\'t send the email — try again, or check the worker log for a stub link.'
+  : '';
+const reqState = Astro.url.searchParams.get('req') ?? '';
+const reqSent = reqState === 'sent';
+const reqBad = reqState === 'bad';
+---
+<Base title="sign in · Pinboard" {...ogProps}>
+  <main class="auth-shell">
+    <h1 class="auth-title">pinboard</h1>
+    <p class="auth-sub">invite-only · sign in by email</p>
+    {sent ? (
+      <div class="auth-card">
+        <p class="auth-msg">we sent a sign-in link. check your email.</p>
+        <p class="auth-sub-msg">good for 30 minutes. you can close this tab.</p>
+        {stubLink && (
+          <p class="auth-stub">
+            local dev / no-mail mode — paste this into the address bar:
+            <code class="auth-stub-link">{stubLink}</code>
+          </p>
+        )}
+      </div>
+    ) : (
+      <form class="auth-card" method="post" action="/api/login">
+        {next && <input type="hidden" name="next" value={next} />}
+        <label class="auth-row">
+          <span>email</span>
+          <input type="email" name="email" required autofocus placeholder="you@example.com" />
+        </label>
+        <label class="auth-row">
+          <span>invite code <em class="muted">(only if you're new)</em></span>
+          <input type="text" name="invite" value={inviteParam} placeholder="paste your invite code" />
+        </label>
+        {errMsg && <p class="auth-error">{errMsg}</p>}
+        <button type="submit" class="auth-btn">send sign-in link</button>
+        <p class="auth-sub-msg">
+          we'll email you a one-time link. no passwords ever.
+        </p>
+      </form>
+    )}
+    {!sent && (
+      <details class="auth-card request-access">
+        <summary>don't have an invite? request access</summary>
+        {reqSent ? (
+          <p class="auth-msg" style="color:#b8e6b8">request sent. adams will get back to you.</p>
+        ) : (
+          <form method="post" action="/api/request-access">
+            <label class="auth-row">
+              <span>email</span>
+              <input type="email" name="email" required placeholder="you@example.com" />
+            </label>
+            <label class="auth-row">
+              <span>who are you <em class="muted">(optional)</em></span>
+              <textarea name="note" rows="2" maxlength="400" placeholder="friend of jess · met at folsom"></textarea>
+            </label>
+            {reqBad && <p class="auth-error">that email looks off — try again.</p>}
+            <button type="submit" class="auth-btn">send request</button>
+          </form>
+        )}
+      </details>
+    )}
+    <p class="auth-foot"><a href="/">‹ what's happening</a> · <a href="/faq">faq</a></p>
+  </main>
+</Base>

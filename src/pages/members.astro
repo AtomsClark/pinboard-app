@@ -1,0 +1,86 @@
+---
+import Base from '../layouts/Base.astro';
+import BackToFeed from '../components/BackToFeed.astro';
+import NavMenu from '../components/NavMenu.astro';
+import { stampUrlFor } from '../lib/stamp.ts';
+
+const user = Astro.locals.user;
+if (!user) return Astro.redirect('/login?next=/members');
+const db = Astro.locals.runtime?.env?.DB;
+
+interface MemberRow {
+  id: string;
+  username: string | null;
+  display_name: string | null;
+  avatar_url: string | null;
+  created_at: number;
+  last_login_at: number | null;
+  role: string;
+}
+const res = await db.prepare(
+  `SELECT id, username, display_name, avatar_url, created_at, last_login_at, role
+     FROM users
+    WHERE username IS NOT NULL
+    ORDER BY COALESCE(last_login_at, created_at) DESC`,
+).all<MemberRow>();
+const members = res.results ?? [];
+const total = members.length;
+
+function relTime(ms: number | null): string {
+  if (!ms) return 'never';
+  const diff = Date.now() - ms;
+  const day = 86_400_000;
+  if (diff < day) return 'today';
+  if (diff < 2 * day) return 'yesterday';
+  if (diff < 7 * day) return `${Math.floor(diff / day)}d ago`;
+  if (diff < 30 * day) return `${Math.floor(diff / (7 * day))}w ago`;
+  return new Date(ms).toLocaleDateString();
+}
+---
+<Base title="members · pinboard">
+  <BackToFeed />
+  <NavMenu />
+  <main class="members-shell">
+    <h1 class="members-title">members</h1>
+    <div class="members-head">
+      <p class="members-sub">{total} {total === 1 ? 'person' : 'people'} on the board</p>
+      <a class="members-invite" href="/invite">+ invite a friend</a>
+    </div>
+    <div class="members-grid">
+      {members.map((m) => (
+        <a class="member-card" href={`/b/${m.username}`}>
+          <div class="member-stamp"><img src={stampUrlFor(m)} alt={m.display_name || m.username || ''} loading="lazy"/></div>
+          <div class="member-meta">
+            <div class="member-name">{m.display_name || m.username}</div>
+            <div class="member-handle">@{m.username}{m.role === 'admin' && <span class="member-admin"> · admin</span>}</div>
+            <div class="member-seen">last seen {relTime(m.last_login_at)}</div>
+          </div>
+        </a>
+      ))}
+    </div>
+  </main>
+</Base>
+<style is:inline>
+  .members-shell { max-width: 920px; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+  .members-title { font-family: 'Permanent Marker', cursive; font-size: 2rem; margin: 0 0 0.25rem; color: #2a1a0a; }
+  .members-sub { opacity: 0.7; margin: 0 0 1.5rem; font-family: 'Courier New', monospace; font-size: 0.9rem; }
+  .members-head { display: flex; align-items: baseline; justify-content: flex-start; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
+  .members-head .members-sub { margin: 0; }
+  .members-invite { font-family: 'Courier New', monospace; font-size: 0.85rem; color: #a45a52; text-decoration: none; border-bottom: 1px dashed currentColor; }
+  .members-invite:hover { opacity: 0.8; }
+  .members-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 0.75rem; }
+  .member-card {
+    display: flex; gap: 0.75rem; align-items: center;
+    background: #fffbe6; border: 1px solid rgba(0,0,0,0.08);
+    border-radius: 4px; padding: 0.7rem; text-decoration: none; color: inherit;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+    transition: transform 0.1s ease, box-shadow 0.1s ease;
+  }
+  .member-card:hover { transform: translateY(-1px); box-shadow: 0 2px 8px rgba(0,0,0,0.12); }
+  .member-stamp { width: 56px; height: 56px; border-radius: 50%; overflow: hidden; background: #f4ecd6; flex-shrink: 0; box-shadow: 0 0 0 2px rgba(255,255,255,0.7) inset, 0 1px 2px rgba(0,0,0,0.18); }
+  .member-stamp img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .member-name { font-weight: 600; font-size: 1rem; }
+  .member-handle { font-family: 'Courier New', monospace; font-size: 0.85rem; opacity: 0.75; }
+  .member-admin { color: #a45a52; }
+  .member-seen { font-size: 0.75rem; opacity: 0.55; margin-top: 2px; }
+</style>

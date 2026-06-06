@@ -1,0 +1,2903 @@
+/* ============================================================
+   bulletin — corkboard aesthetic
+   ============================================================ */
+
+:root {
+  --shadow-flyer:       2px 4px 6px rgba(0,0,0,0.22), 0 1px 2px rgba(0,0,0,0.12);
+  --shadow-flyer-hover: 5px 10px 18px rgba(0,0,0,0.32), 0 2px 4px rgba(0,0,0,0.18);
+
+  --paper-cream:     #f7f0d8;
+  --paper-white:     #fafaf3;
+  --paper-manila:    #e8d4a2;
+  --paper-blueprint: #cfdcef;
+
+  --postit-yellow: #fff48a;
+  --postit-pink:   #ffb8d0;
+  --postit-blue:   #b6e3ff;
+  --postit-green:  #c8f0a0;
+  --postit-orange: #ffc98a;
+
+  --halfsheet-orange: #ffd29a;
+  --halfsheet-pink:   #ffc4d4;
+  --halfsheet-yellow: #fff0a0;
+  --halfsheet-green:  #c8e8b8;
+
+  --index-white: #fafaf3;
+  --index-blue:  #e8efff;
+
+  --polaroid: #f5f3ec;
+  --receipt: #fcfaf2;
+
+  --biz-cream: #f4eedc;
+  --biz-navy:  #1c2a4a;
+  --biz-black: #1a1a1a;
+
+  --neon-pink:   #ff3d8a;
+  --neon-yellow: #fff04a;
+  --neon-green:  #b3ff3a;
+  --neon-black:  #111;
+
+  --match-cover: #8a1f1f;
+  --match-stripe: #1a1208;
+
+  --ticket-tan:  #e8d49a;
+  --ticket-blue: #5a8ac8;
+
+  --ribbon-red:  #c2281f;
+  --ribbon-blue: #1f4a8a;
+
+  --ink: #2a2418;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  color: var(--ink);
+  background: #1a0e05;
+  min-height: 100%;
+}
+/* Reserve safe-area space at the screen edges with the page's dark-brown
+   background showing through. This is what gives "the wood frame starts
+   below the dynamic island" on all iOS browsers + the PWA homescreen mode.
+   Firefox iOS already does this on its own (its UI consumes the space);
+   Safari/Chrome iOS need viewport-fit=cover plus this padding to match.
+   The padding is on body (not html) so the html bg still paints behind any
+   overscroll bounce. */
+body {
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+/* Expose iOS safe-area insets as CSS custom properties so JS can read them
+   (getComputedStyle on env() values returns the empty string in Safari).
+   Used by openExpand() in Board.astro to keep expanded polaroids from being
+   clipped under the dynamic island / home indicator. */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+}
+
+/* ============================================================
+   DESKTOP STYLES
+   Mobile rules live at the bottom in a single @media block.
+   ============================================================ */
+
+/* ---------- light-pine wood frame via border-image ---------- */
+
+.frame {
+  --frame-w: 36px;
+  min-height: 100vh;
+  /* The border-image is sliced from the reference wallpaper:
+     each edge of the source contributes that side's wood to ours,
+     preserving grain direction and the mitred-corner look. */
+  border-style: solid;
+  border-width: var(--frame-w);
+  border-image: url('/frame-ref.jpg') 70 / var(--frame-w) / 0 stretch;
+  background: #1a0e05;
+}
+
+/* ---------- corkboard ---------- */
+
+.board {
+  position: relative;
+  min-height: calc(100vh - 2 * 36px);
+  padding: clamp(24px, 3vw, 44px) clamp(18px, 2.5vw, 32px);
+  background-image: url('/cork.jpg');
+  background-size: 600px 600px;
+  background-repeat: repeat;
+  /* subtle inner shadow + tiny dark groove where wood meets cork */
+  box-shadow:
+    inset 0 0 0 1px rgba(0,0,0,0.55),
+    inset 0 0 12px rgba(0,0,0,0.45),
+    inset 0 0 70px rgba(0,0,0,0.35);
+}
+
+/* ---------- dymo embossed-label aesthetic ----------
+   Black plastic strip, white raised letters. Highlight on the top edge
+   of glyphs + shadow on the bottom edge gives the pressed-into-plastic look.
+   The strip itself has a gloss highlight on top and a darker fade at the
+   bottom to read as molded plastic catching light from above. */
+
+html { scroll-behavior: smooth; }
+
+/* iOS Safari tap reliability: any interactive element gets manipulation-only
+   touch handling so the 300ms double-tap-zoom delay never swallows a tap,
+   and the OS shows a tap highlight so users get feedback. Without this,
+   chips/buttons frequently need two taps on iPhone — the first registers as
+   a hover, the second as the click. */
+a, button, summary, label, [role="button"], .nav-toggle, .dymo, .back-btn, .auth-btn, .pin-front {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: rgba(0,0,0,0.12);
+}
+
+.dymo {
+  display: inline-block;
+  background: linear-gradient(180deg, #2c2c2c 0%, #181818 50%, #0a0a0a 100%);
+  color: #f4f4f4;
+  font-family: 'Helvetica Neue', Arial, sans-serif;
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  text-shadow:
+    0 1px 0 rgba(255,255,255,0.35),
+    0 -1px 0 rgba(0,0,0,0.7);
+  padding: 5px 12px;
+  border-radius: 3px;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,0.18),
+    inset 0 -1px 0 rgba(0,0,0,0.5),
+    0 2px 3px rgba(0,0,0,0.55);
+  text-decoration: none;
+  /* iOS: defeat the "first tap is a hover, second is the click" delay.
+     Without this, any .dymo with a :hover rule needs a double-tap on iPhone
+     because Safari treats the first tap as a hover-reveal. */
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: rgba(255,255,255,0.18);
+  cursor: pointer;
+}
+a.dymo { transition: color 150ms; }
+/* Only fire :hover when the device actually has a hover-capable pointer.
+   On touch devices this whole rule is dead, killing the iOS hover-first-tap. */
+@media (hover: hover) {
+  a.dymo:hover { color: #fff; }
+}
+
+/* ---------- top header (month + nav) and bottom attribution ---------- */
+
+.header-bar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.header-bar .dymo.month { font-size: 13px; padding: 6px 8px; }
+.header-bar .dymo.nav   { font-size: 11px; padding: 5px 7px; }
+
+.attribution {
+  position: absolute;
+  bottom: 10px;
+  right: 12px;
+  z-index: 100;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  padding: 4px 9px;
+}
+
+/* "‹ what's happening" chip — mirrors .attribution but lives in the top-left
+   on every non-feed page (back room, month archive, tag pages, classic) so
+   there's always an obvious way back to the wall without going through the
+   hamburger. Reserves its own top row; the header-bar pushes down below it
+   so the centered month label can't overlap the chip. */
+.dymo.back-to-feed {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  z-index: 110;
+  font-size: 11px;
+  padding: 5px 10px;
+}
+/* Any auth/faq-shell page that mounts the back-to-feed chip OR the standalone
+   NavMenu hamburger gets extra top padding so the absolute corner buttons
+   can't crash into the page title. The Board.astro pages handle this via
+   .board:has(.back-to-feed) further down — these are the non-Board paths. */
+body:has(.dymo.back-to-feed) main.auth-shell,
+body:has(.dymo.back-to-feed) main.faq-shell,
+body:has(.nav-menu) main.auth-shell,
+body:has(.nav-menu) main.faq-shell { padding-top: 64px; }
+body:has(.nav-menu) .composer-root,
+body:has(.dymo.back-to-feed) .composer-root { padding-top: 60px; }
+/* When the back-to-feed chip is present (back room, archives, tag pages,
+   classic), put the header + filter bar into natural document flow with the
+   chip + hamburger as absolute corner elements. Same layout philosophy as
+   feed mode: nothing positioned absolutely fights with anything else for
+   horizontal space, so the centered month label can't overlap the chip
+   and the prev/today/next chips stay centered under it.
+
+   Layout:
+     row 1 (absolute corners):  [‹ what's happening]          [☰]
+     row 2 (centered):                [back room may 2026]
+     row 3 (centered):           [‹ apr · ↺ today · jun ›]
+     row 4 (centered):           [all · originals · bot]
+*/
+.board:has(.back-to-feed) {
+  padding-top: 56px;
+}
+.board:has(.back-to-feed) .header-bar {
+  position: relative;
+  top: auto;
+  left: auto;
+  right: auto;
+  transform: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 0 auto 8px;
+  padding: 0;
+  max-width: 92vw;
+  z-index: auto;
+}
+/* Nav row (prev · today · next) sits as its own centered flex row below the
+   title label. Title and nav-row are both content-sized so the Dymo black
+   box doesn't stretch the full board width. */
+.board:has(.back-to-feed) .header-nav-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+}
+.board:has(.back-to-feed) .filter-bar {
+  position: relative;
+  top: auto;
+  left: auto;
+  right: auto;
+  transform: none;
+  margin: 4px auto 14px;
+}
+@media (max-width: 720px) {
+  .dymo.back-to-feed { top: 10px; left: 10px; font-size: 10px; padding: 4px 8px; }
+  .board:has(.back-to-feed) { padding-top: 48px; }
+  .board:has(.back-to-feed) .header-bar .dymo.month { font-size: 12px; }
+}
+
+/* "no posts here" placeholder for empty months */
+.empty-board {
+  position: relative;
+  margin: 120px auto;
+  max-width: 380px;
+  text-align: center;
+  font-family: 'Courier New', monospace;
+  font-size: 14px;
+  letter-spacing: 0.1em;
+  color: rgba(245, 232, 200, 0.55);
+  padding: 24px;
+  border: 1px dashed rgba(245, 232, 200, 0.3);
+  background: rgba(0,0,0,0.18);
+  border-radius: 3px;
+}
+
+/* ---------- stacked-flyer visual ----------
+   A leader flyer carrying .has-stack gets layered shadows that fake 1-2
+   ghost cards underneath. Color-neutral so it works for any paper variant
+   without per-paper overrides. The +N badge sits at the corner. */
+
+.flyer.has-stack {
+  cursor: zoom-in;
+  box-shadow:
+    var(--shadow-flyer),
+    /* ghost #1 — slight right-down offset */
+    3px 3px 0 -1px rgba(255, 250, 235, 0.92),
+    4px 4px 6px -1px rgba(0, 0, 0, 0.20),
+    /* ghost #2 — further offset, slightly faded */
+    6px 6px 0 -2px rgba(245, 235, 215, 0.88),
+    7px 7px 7px -2px rgba(0, 0, 0, 0.18);
+}
+.flyer.has-stack:hover {
+  box-shadow:
+    var(--shadow-flyer-hover),
+    3px 3px 0 -1px rgba(255, 250, 235, 0.92),
+    4px 4px 6px -1px rgba(0, 0, 0, 0.20),
+    6px 6px 0 -2px rgba(245, 235, 215, 0.88),
+    7px 7px 7px -2px rgba(0, 0, 0, 0.18);
+}
+
+/* +N badge — like a small Dymo strip pinned to the corner */
+.stack-count {
+  position: absolute;
+  top: -8px;
+  right: -10px;
+  z-index: 5;
+  background: linear-gradient(180deg, #2c2c2c 0%, #181818 50%, #0a0a0a 100%);
+  color: #f4f4f4;
+  font-family: 'Helvetica Neue', sans-serif;
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  padding: 3px 7px;
+  border-radius: 10px;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.25), 0 -1px 0 rgba(0, 0, 0, 0.6);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.5),
+    0 2px 4px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+
+/* ---------- chooser overlay — stack picker ---------- */
+
+.chooser {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  background: rgba(0, 0, 0, 0.78);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  cursor: zoom-out;
+  padding: 24px;
+  padding-bottom: max(24px, env(safe-area-inset-bottom));
+}
+.chooser.open { display: flex; }
+
+.chooser-inner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 22px;
+  justify-content: center;
+  align-items: flex-start;
+  max-width: 92vw;
+  max-height: 92vh;
+  overflow: auto;
+  padding: 8px;
+  cursor: default;
+}
+
+/* Each card in the chooser — shows at a slightly enlarged native size,
+   no rotation, hover lifts to indicate clickability. */
+.chooser-inner .flyer.chooser-card {
+  position: relative;
+  display: inline-block;
+  transform: rotate(0deg);
+  cursor: zoom-in;
+  zoom: 1.15;
+  box-shadow: var(--shadow-flyer);
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+.chooser-inner .flyer.chooser-card:hover {
+  transform: translateY(-4px) scale(1.04);
+  box-shadow: var(--shadow-flyer-hover);
+}
+.chooser-inner .flyer.chooser-card::before { display: none; } /* no pin in chooser */
+
+@media (max-width: 720px) {
+  .chooser-inner { gap: 14px; }
+  .chooser-inner .flyer.chooser-card { zoom: 1; }
+}
+
+/* filter chips — Dymo strips below the month label */
+.filter-bar {
+  position: absolute;
+  top: 50px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: stretch;
+  gap: 4px;
+  max-width: min(80vw, 720px);
+}
+/* Force every chip — anchor, summary — to share the same box geometry so the
+   `bot ▾` dropdown chip aligns with `all` / `originals` and matches their
+   size. Without explicit padding/font on the summary, the browser's
+   <summary> defaults override .dymo's smaller chip size. */
+/* Every filter chip — plain anchors AND the `bot ▾` <summary> — renders with
+   identical box geometry so they line up exactly. Earlier we had a separate
+   `display: inline-block` rule for the dropdown that broke baseline alignment
+   with the inline-flex anchor chips; consolidated here so there's one source
+   of truth. */
+.filter-bar .dymo.filter,
+.filter-bar details.filter-dropdown > summary {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+  font-size: 10px;
+  padding: 4px 10px;
+  letter-spacing: 0.14em;
+  opacity: 0.78;
+  box-sizing: border-box;
+  margin: 0;
+}
+.filter-bar .dymo.filter:hover,
+.filter-bar details.filter-dropdown > summary:hover { opacity: 1; }
+.filter-bar .dymo.filter.active,
+.filter-bar details.filter-dropdown > summary.active {
+  background: linear-gradient(180deg, #c0c0c0 0%, #888 50%, #555 100%);
+  color: #111;
+  text-shadow: 0 1px 0 rgba(255,255,255,0.5);
+  opacity: 1;
+}
+
+/* Dropdown wrapper (the `bot ▾` chip on the back room). The summary is the
+   visible chip — styled in the rule above. The menu floats over the cork. */
+.filter-bar details.filter-dropdown {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+}
+.filter-bar details.filter-dropdown > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.filter-bar details.filter-dropdown > summary::-webkit-details-marker { display: none; }
+.filter-bar details.filter-dropdown .dropdown-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  background: rgba(0,0,0,0.88);
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+  z-index: 200;
+  white-space: nowrap;
+}
+.filter-bar details.filter-dropdown .dropdown-menu .dymo.filter {
+  font-size: 10px;
+  padding: 4px 10px;
+}
+
+/* Front-side pin toggle — small icon in the bottom-right corner of every
+   flyer. Faint by default; pops on hover. The card's own ::before pushpin is
+   on top, so this lives at bottom-right to stay out of its way. */
+/* Front-side pin toggle — hidden on the board (would clutter the corkboard
+   look). Only visible inside the expanded overlay, where there's room and
+   it saves a flip to reach the back-side pin button. */
+.flyer .pin-front { display: none; }
+.flip > .face.front .flyer.expanded .pin-front {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  /* Colored disc matching the board push-pin (.flyer::before) — white highlight
+     + the post's --pin-light/--pin-dark — with the 📍/📌 emoji centered on top
+     so the pinned/unpinned state stays legible. */
+  background:
+    radial-gradient(circle at 33% 30%, rgba(255,255,255,0.85) 0%, rgba(255,255,255,0) 35%),
+    radial-gradient(circle at 50% 50%, var(--pin-light, #ff8a8a), var(--pin-dark, #b21f1f));
+  box-shadow: 1px 2px 3px rgba(0,0,0,0.45);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 1;
+  transition: opacity 150ms, transform 150ms;
+  z-index: 6;
+}
+/* Not-yet-pinned: dimmed, so the colored pin also reads as "click to pin". */
+.flip > .face.front .flyer.expanded .pin-front.pin-unfeatured { opacity: 0.55; }
+.flip > .face.front .flyer.expanded .pin-front:hover {
+  transform: scale(1.2);
+  opacity: 1;
+}
+
+/* Nav menu: single hamburger anchored top-right; clicking opens a dymo-strip
+   panel with every secondary action (back room, post, boards, account, FAQ,
+   search). Replaces the old inline mode-bar row so the header stays minimal.
+   Mobile + desktop share the same shape. */
+.nav-menu {
+  position: absolute;
+  top: 14px;
+  right: 18px;
+  z-index: 120;
+}
+.nav-menu > .nav-toggle {
+  cursor: pointer;
+  width: 44px;
+  height: 44px;
+  border-radius: 6px;
+  background: rgba(0,0,0,0.7);
+  border: 1px solid rgba(244, 238, 220, 0.28);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.4);
+  transition: background 150ms;
+  padding: 0;
+  /* iOS: visible tap highlight so the user sees the tap registered. */
+  -webkit-tap-highlight-color: rgba(255,255,255,0.18);
+  touch-action: manipulation;
+}
+/* The hamburger glyph is a span inside the button. Make it pointer-transparent
+   so iOS doesn't treat a tap on the glyph as landing on a non-interactive
+   child element and fail to fire the button's click. */
+.nav-menu > .nav-toggle > * { pointer-events: none; }
+/* Only fire :hover on devices that actually hover. iOS treats a :hover rule as
+   "first tap reveals hover, second tap clicks" which is the textbook
+   double-tap-required regression. */
+@media (hover: hover) {
+  .nav-menu > .nav-toggle:hover { background: rgba(0,0,0,0.92); }
+}
+.nav-menu[data-open="true"] > .nav-toggle { background: rgba(0,0,0,0.92); }
+.nav-menu .hamburger {
+  display: inline-block;
+  width: 18px;
+  height: 12px;
+  background-image: linear-gradient(
+    to bottom,
+    #f4eedc 0, #f4eedc 2px,
+    transparent 2px, transparent 5px,
+    #f4eedc 5px, #f4eedc 7px,
+    transparent 7px, transparent 10px,
+    #f4eedc 10px, #f4eedc 12px
+  );
+}
+
+/* Profile stamp button — sits left of the hamburger, reuses .nav-menu/.nav-panel
+   toggle machinery but the toggle is a round avatar instead of the hamburger.
+   z-index above the hamburger's .nav-menu (120): the two are sibling stacking
+   contexts, so without this the later-in-DOM hamburger paints over the stamp's
+   popover. */
+.profile-stamp { right: 70px; z-index: 210; }
+.profile-stamp > .nav-toggle {
+  padding: 0;
+  overflow: hidden;
+  border-radius: 50%;
+  background: rgba(0,0,0,0.4);
+  border: 1px solid rgba(244, 238, 220, 0.35);
+}
+.profile-stamp > .nav-toggle .stamp-img {
+  display: block;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+@media (max-width: 600px) {
+  /* Stack: stamp at the top-right corner, hamburger directly below it on the
+     same right edge (vs. the side-by-side desktop layout). The `~` scope only
+     shifts a hamburger that FOLLOWS a stamp, so anonymous pages (no stamp) keep
+     their normal top-right hamburger. */
+  .profile-stamp { right: 18px; }
+  .profile-stamp ~ .nav-menu { top: 64px; }
+  /* The stamp popover opens over the hamburger below it — force it fully opaque
+     so the hamburger doesn't bleed through. */
+  .profile-stamp > .nav-panel { background: #000; }
+}
+
+.nav-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  background: rgba(0,0,0,0.95);
+  border: 1px solid rgba(244, 238, 220, 0.18);
+  border-radius: 6px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  box-shadow: 0 6px 18px rgba(0,0,0,0.55);
+  z-index: 200;
+}
+/* `.nav-panel { display: flex }` outranks the UA-provided `[hidden]` rule, so
+   the panel would stay visible at rest. Driving visibility off the parent
+   menu's data-open state keeps the panel hidden by default and avoids the
+   specificity duel. */
+.nav-menu[data-open="false"] > .nav-panel { display: none; }
+/* Items stretch to match the widest sibling so the panel shrinks to the
+   widest label rather than carrying empty side gutters. */
+.nav-panel .dymo.mode {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  line-height: 1;
+  font-size: 10px;
+  padding: 6px 10px;
+  letter-spacing: 0.14em;
+  opacity: 0.92;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: rgba(255,255,255,0.06);
+  touch-action: manipulation;
+}
+.nav-panel details.search-dropdown > summary { display: flex; }
+
+/* Boards switcher inside the nav panel: pop the list out to the LEFT so it
+   doesn't push the items below it down inside the panel itself. Mirrors the
+   search dropdown's behavior for consistency. */
+.nav-panel details.board-switcher { position: relative; display: flex; flex-direction: column; }
+.nav-panel details.board-switcher > summary { display: flex; list-style: none; cursor: pointer; }
+.nav-panel details.board-switcher > summary::-webkit-details-marker { display: none; }
+.nav-panel details.board-switcher > .dropdown-menu {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 8px);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  background: rgba(0,0,0,0.96);
+  border: 1px solid rgba(244, 238, 220, 0.18);
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+  z-index: 210;
+  min-width: 140px;
+}
+.nav-panel details.board-switcher > .dropdown-menu .dymo.filter {
+  font-size: 10px;
+  padding: 5px 10px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  /* On phones the side-pop would run off-screen; center the boards menu like
+     we do for search. */
+  .nav-panel details.board-switcher > .dropdown-menu {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    right: auto;
+    transform: translate(-50%, -50%);
+    min-width: min(280px, 80vw);
+    z-index: 250;
+  }
+}
+
+/* Search dropdown nested in the nav panel. Form pops to the LEFT so it
+   doesn't run off-screen when the panel is already pinned to the right edge. */
+.nav-panel details.search-dropdown { position: relative; }
+.nav-panel details.search-dropdown summary { list-style: none; cursor: pointer; }
+.nav-panel details.search-dropdown summary::-webkit-details-marker { display: none; }
+.nav-panel details.search-dropdown .search-form {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 8px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: rgba(0,0,0,0.96);
+  border-radius: 4px;
+  border: 1px solid rgba(244, 238, 220, 0.18);
+  box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+  z-index: 210;
+  width: 300px;
+}
+.nav-panel details.search-dropdown .search-form .srow {
+  display: grid;
+  grid-template-columns: 60px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+.nav-panel details.search-dropdown .search-form .srow > span {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  opacity: 0.65;
+  color: #c9c1a8;
+}
+.nav-panel details.search-dropdown .search-form input,
+.nav-panel details.search-dropdown .search-form select {
+  width: 100%;
+  padding: 6px 8px;
+  background: rgba(255,255,255,0.08);
+  border: 1px solid rgba(244, 238, 220, 0.22);
+  border-radius: 3px;
+  color: #f4eedc;
+  font: 12px/1.4 'Helvetica Neue', sans-serif;
+}
+.nav-panel details.search-dropdown .search-form select option { background: #181818; }
+.nav-panel details.search-dropdown .advanced { margin: 2px 0; }
+.nav-panel details.search-dropdown .advanced-toggle {
+  list-style: none;
+  cursor: pointer;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #c9c1a8;
+  opacity: 0.85;
+}
+.nav-panel details.search-dropdown .advanced-toggle::-webkit-details-marker { display: none; }
+.nav-panel details.search-dropdown .advanced-toggle:hover { opacity: 1; }
+.nav-panel details.search-dropdown .advanced-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(244, 238, 220, 0.15);
+  margin-top: 4px;
+}
+.nav-panel details.search-dropdown .search-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 4px;
+}
+.nav-panel details.search-dropdown .search-actions .small-btn {
+  font-size: 10px;
+  padding: 5px 12px;
+  border: none;
+  cursor: pointer;
+}
+.nav-panel details.search-dropdown .search-actions .search-clear {
+  font-size: 10px;
+  color: #c9c1a8;
+  text-decoration: underline;
+}
+
+@media (max-width: 720px) {
+  /* On phones, the side-pop search form would run off-screen. Pin it to the
+     viewport center instead so it always fits. */
+  .nav-panel details.search-dropdown .search-form {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    right: auto;
+    transform: translate(-50%, -50%);
+    width: min(360px, 92vw);
+    z-index: 250;
+  }
+}
+
+/* ============================================================
+   COMPOSER (/post) — form + sticky live preview
+   ============================================================ */
+
+.composer-root {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 24px 20px 40px;
+  color: #f4eedc;
+  box-sizing: border-box;
+  width: 100%;
+}
+.composer-tabs {
+  display: none;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.composer-tabs .dymo.tab {
+  cursor: pointer;
+  user-select: none;
+}
+.composer-tabs .dymo.tab.active {
+  filter: brightness(1.4);
+  outline: 2px solid rgba(244, 238, 220, 0.5);
+}
+.composer-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: center;
+  margin-bottom: 22px;
+}
+.composer-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 380px);
+  gap: 32px;
+  align-items: start;
+}
+@media (max-width: 820px) {
+  .composer-root { padding: 14px 12px 32px; }
+  .composer-grid { grid-template-columns: 1fr; gap: 18px; }
+  .composer-tabs { display: flex; }
+  .composer-form .row { grid-template-columns: 70px 1fr; gap: 8px; }
+  .composer-form input[type="text"],
+  .composer-form input[type="url"],
+  .composer-form input[type="search"],
+  .composer-form input:not([type]),
+  .composer-form textarea,
+  .composer-form select {
+    font-size: 16px;
+  }
+  .composer-preview { position: static; }
+  .preview-cork { padding: 22px 10px; min-height: 220px; }
+  .composer-root[data-mobile-view="edit"] .composer-preview { display: none; }
+  .composer-root[data-mobile-view="preview"] .composer-form { display: none; }
+}
+
+.composer-form fieldset {
+  border: 1px solid rgba(244, 238, 220, 0.18);
+  border-radius: 6px;
+  padding: 14px 16px;
+  margin: 0 0 16px;
+}
+.composer-form legend {
+  padding: 0 8px;
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+.composer-form .row {
+  display: grid;
+  grid-template-columns: 90px 1fr;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0;
+}
+.composer-form .row > span { font-size: 12px; opacity: 0.75; }
+.composer-form .row.checkbox { grid-template-columns: auto 1fr; }
+.composer-form input[type="text"],
+.composer-form input[type="url"],
+.composer-form input[type="date"],
+.composer-form input[type="time"],
+.composer-form input[type="number"],
+.composer-form input[type="file"],
+.composer-form input:not([type]),
+.composer-form textarea,
+.composer-form select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  background: rgba(0,0,0,0.35);
+  border: 1px solid rgba(244, 238, 220, 0.22);
+  border-radius: 3px;
+  color: #f4eedc;
+  font: 13px/1.4 'Helvetica Neue', sans-serif;
+  box-sizing: border-box;
+}
+.composer-form input[type="file"] { color: #c9c1a8; font-size: 12px; background: transparent; border: 0; padding: 0; }
+.composer-form .image-status {
+  font-size: 11px;
+  color: #c9c1a8;
+  opacity: 0.85;
+  margin-top: 4px;
+}
+.photo-section { margin: 6px 0; }
+.photo-section > summary { cursor: pointer; font-weight: 600; padding: 4px 0; list-style: revert; }
+.dup-warn {
+  font-size: 12px;
+  color: #f0d9a0;
+  background: rgba(150, 110, 30, 0.18);
+  border: 1px solid rgba(200, 160, 60, 0.5);
+  border-radius: 4px;
+  padding: 6px 9px;
+  margin-top: 6px;
+}
+.dup-warn ul { margin: 4px 0 0; padding-left: 18px; }
+.dup-warn a { color: #ffe9b8; }
+
+.composer-form textarea { resize: vertical; min-height: 60px; }
+.composer-form select option { background: #181818; }
+
+.composer-form .receipt-item {
+  display: grid;
+  grid-template-columns: 1fr 80px;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.composer-form .small-btn {
+  font-size: 9px;
+  padding: 4px 8px;
+  margin-top: 6px;
+  cursor: pointer;
+  border: none;
+}
+.composer-form .submit-btn {
+  font-size: 12px;
+  padding: 8px 18px;
+  cursor: pointer;
+  border: none;
+  margin-top: 4px;
+}
+.composer-form .tag-help {
+  font-size: 11px;
+  opacity: 0.6;
+  margin-bottom: 6px;
+}
+.composer-form .tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 22px;
+  margin: 4px 0 8px;
+}
+.composer-form .tag-chips .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: 'Courier New', monospace;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 3px;
+  border: 1px solid rgba(244, 238, 220, 0.25);
+  background: rgba(244, 238, 220, 0.08);
+}
+.composer-form .tag-chips .auto-chip {
+  opacity: 0.7;
+  font-style: italic;
+}
+.composer-form .tag-chips .user-chip {
+  background: rgba(120, 170, 255, 0.18);
+  border-color: rgba(120, 170, 255, 0.45);
+}
+.composer-form .tag-chips .chip-x {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 0 0 2px;
+  opacity: 0.6;
+}
+.composer-form .tag-chips .chip-x:hover { opacity: 1; }
+.composer-form .tag-chips .tag-empty { font-size: 11px; opacity: 0.4; font-style: italic; }
+
+.composer-form .error {
+  color: #ff8a8a;
+  font-size: 12px;
+  margin-top: 8px;
+  padding: 6px 8px;
+  background: rgba(255, 138, 138, 0.08);
+  border-radius: 3px;
+}
+
+/* Preview pane: a small swatch of corkboard with one card pinned to it. */
+.composer-preview {
+  position: sticky;
+  top: 20px;
+}
+.preview-cork {
+  background: var(--cork-bg, #b88a52) center/300px;
+  background-image: url('/cork.jpg');
+  border: 14px solid #a07a4a;
+  border-radius: 8px;
+  box-shadow: inset 0 0 30px rgba(0,0,0,0.5), 0 6px 18px rgba(0,0,0,0.5);
+  padding: 36px 18px;
+  min-height: 320px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* Reset the composer-root cream color so flyer text inherits the paper's
+     own dark ink instead of disappearing into the page background. */
+  color: var(--ink);
+}
+.preview-cell { text-align: center; }
+
+
+/* ---------- masonry via CSS columns ---------- */
+
+.grid {
+  column-width: 240px;
+  column-gap: 22px;
+  padding-top: 40px;
+}
+
+.flyer-cell {
+  display: block;
+  break-inside: avoid;
+  -webkit-column-break-inside: avoid;
+  page-break-inside: avoid;
+  margin: 0 0 26px;
+  text-align: center;
+}
+
+.flyer {
+  position: relative;
+  display: inline-block;
+  text-align: left;
+  transform: rotate(var(--rot, 0deg));
+  box-shadow: var(--shadow-flyer);
+  cursor: zoom-in;
+  transition: transform 180ms ease, box-shadow 180ms ease;
+  z-index: 1;
+}
+.flyer:hover {
+  transform: rotate(var(--rot, 0deg)) translateY(-3px) scale(1.03);
+  box-shadow: var(--shadow-flyer-hover);
+  z-index: 50;
+}
+
+.flyer::before {
+  content: '';
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 33% 30%, rgba(255,255,255,0.85) 0%, rgba(255,255,255,0) 35%),
+    radial-gradient(circle at 50% 50%, var(--pin-light), var(--pin-dark));
+  box-shadow: 1px 2px 3px rgba(0,0,0,0.45);
+  transform: translateX(-50%);
+  z-index: 2;
+}
+.flyer[data-pin="red"]    { --pin-light: #ff8a8a; --pin-dark: #b21f1f; }
+.flyer[data-pin="blue"]   { --pin-light: #8ab4ff; --pin-dark: #1f49b2; }
+.flyer[data-pin="yellow"] { --pin-light: #ffe88a; --pin-dark: #b29f1f; }
+.flyer[data-pin="green"]  { --pin-light: #9fe88a; --pin-dark: #2f8a1f; }
+.flyer[data-pin="silver"] { --pin-light: #f4f4f4; --pin-dark: #888;    }
+.flyer[data-pin="black"]  { --pin-light: #555;    --pin-dark: #111;    }
+
+/* ---------- paper variants
+   Each one sets a fixed pinned-board size + intrinsic content padding.
+   The expanded view is the SAME element, css-scaled as a unit, so
+   aspect ratio is preserved automatically.
+*/
+
+/* A4 — typed flyer; portrait, intrinsic content sets height */
+.paper-a4 {
+  width: 220px;
+  background: var(--paper-cream);
+  padding: 18px 16px 16px;
+  font-family: 'Courier New', monospace;
+}
+.paper-a4[data-color="white"]  { background: var(--paper-white); }
+.paper-a4[data-color="manila"] { background: var(--paper-manila); }
+.paper-a4[data-color="blue"]   { background: var(--paper-blueprint); }
+.paper-a4 h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-bottom: 2px solid var(--ink);
+  padding-bottom: 4px;
+}
+
+/* Post-it — square, fixed */
+.paper-postit {
+  width: 160px;
+  height: 160px;
+  background: var(--postit-yellow);
+  padding: 18px 14px;
+  font-family: 'Permanent Marker', 'Marker Felt', 'Bradley Hand', cursive;
+  font-size: 15px;
+  line-height: 1.3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  /* No overflow:hidden — would clip the pushpin. Inner text uses line-clamp
+     instead so a long body still can't escape the 160px box. */
+}
+.paper-postit > div {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+}
+.paper-postit[data-color="pink"]   { background: var(--postit-pink); }
+.paper-postit[data-color="blue"]   { background: var(--postit-blue); }
+.paper-postit[data-color="green"]  { background: var(--postit-green); }
+.paper-postit[data-color="orange"] { background: var(--postit-orange); }
+.paper-postit::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 22px;
+  height: 22px;
+  background: linear-gradient(135deg, transparent 50%, rgba(0,0,0,0.12) 50%);
+}
+
+/* Index card. The lined-paper background, the padding, and the text spacing
+   are all expressed in 1.5em units so they scale together when the expanded
+   overlay applies CSS `zoom`. The body has its own line clamp so a long SFPL
+   description can't make the card balloon (or visually overflow under it). */
+.paper-index {
+  width: 220px;
+  font-size: 13px;
+  line-height: 1.5;
+  background:
+    repeating-linear-gradient(to bottom, transparent 0 calc(1.5em - 1px), rgba(80,120,200,0.35) calc(1.5em - 1px) 1.5em),
+    var(--index-white);
+  padding: 1.5em 14px 0.75em;
+  border-left: 3px solid #d05050;
+  font-family: 'Georgia', serif;
+}
+.paper-index[data-color="blue"] {
+  background:
+    repeating-linear-gradient(to bottom, transparent 0 calc(1.5em - 1px), rgba(80,120,200,0.35) calc(1.5em - 1px) 1.5em),
+    var(--index-blue);
+}
+.paper-index h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+  /* Two-line clamp keeps long SFPL titles from blowing out the card top. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.paper-index .body {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0;
+  /* Cap the body to 6 lines max — a Georgia-bodied lined card can comfortably
+     show ~6 lines before it stops feeling like a card. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+}
+.paper-index .meta { font-size: 12px; line-height: 1.5; }
+
+/* Polaroid — square photo + caption strip */
+.paper-polaroid {
+  width: 200px;
+  background: var(--polaroid);
+  padding: 10px 10px 38px;
+  font-family: 'Permanent Marker', 'Marker Felt', 'Bradley Hand', cursive;
+}
+.paper-polaroid .photo {
+  width: 100%;
+  aspect-ratio: 1;
+  background: #222 center/cover no-repeat;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #888;
+  font-size: 11px;
+  font-family: monospace;
+}
+.paper-polaroid .caption-front {
+  position: absolute;
+  bottom: 8px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 14px;
+  color: #444;
+}
+
+/* Half-sheet */
+.paper-halfsheet {
+  width: 230px;
+  background: var(--halfsheet-orange);
+  padding: 18px 16px;
+  border: 1px dashed rgba(0,0,0,0.2);
+  font-family: 'Impact', 'Helvetica Neue', sans-serif;
+}
+.paper-halfsheet[data-color="pink"]   { background: var(--halfsheet-pink); }
+.paper-halfsheet[data-color="yellow"] { background: var(--halfsheet-yellow); }
+.paper-halfsheet[data-color="green"]  { background: var(--halfsheet-green); }
+.paper-halfsheet h2 {
+  margin: 0 0 8px;
+  font-size: 22px;
+  letter-spacing: 0.02em;
+  line-height: 1.05;
+  text-transform: uppercase;
+}
+.paper-halfsheet .body {
+  font-family: 'Helvetica Neue', sans-serif;
+  font-size: 13px;
+  line-height: 1.4;
+  /* Cap halfsheet body to 8 lines so a long Our415 description (Wild Goose
+     Qigong, etc.) can't overrun the card or bleed past it in expanded view. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 8;
+  overflow: hidden;
+}
+
+/* Receipt */
+.paper-receipt {
+  width: 170px;
+  background: var(--receipt);
+  padding: 14px 14px 18px;
+  font-family: 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.paper-receipt .vendor {
+  text-align: center;
+  font-weight: bold;
+  letter-spacing: 0.08em;
+  margin-bottom: 8px;
+  border-bottom: 1px dashed #999;
+  padding-bottom: 6px;
+}
+.paper-receipt ul { list-style: none; padding: 0; margin: 0 0 8px; }
+.paper-receipt li { display: flex; justify-content: space-between; margin: 2px 0; }
+.paper-receipt .total { border-top: 1px dashed #999; padding-top: 4px; display: flex; justify-content: space-between; font-weight: bold; }
+.paper-receipt .meta { text-align: center; margin-top: 8px; opacity: 0.6; font-size: 11px; }
+
+/* Business card — landscape */
+.paper-business {
+  width: 210px;
+  height: 120px;
+  background: var(--biz-cream);
+  padding: 14px 16px;
+  font-family: 'Georgia', serif;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  border: 1px solid rgba(0,0,0,0.1);
+  /* No overflow:hidden — would clip the pushpin (top:-7px is outside). */
+}
+/* Business card is fixed-height (120px). Title + body together must fit. The
+   line clamps replace the old parent `overflow:hidden` (which clipped the
+   pin) — content is bounded by element-level clamping instead. */
+.paper-business h2 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.paper-business .body {
+  font-size: 11px;
+  white-space: pre-line;
+  opacity: 0.75;
+  margin: 0;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+.paper-business[data-color="navy"]  { background: var(--biz-navy);  color: #f4eedc; border-color: rgba(255,255,255,0.1); }
+.paper-business[data-color="black"] { background: var(--biz-black); color: #f4eedc; }
+
+/* Concert flyer — TALL portrait poster */
+.paper-concert {
+  width: 220px;
+  min-height: 300px;
+  color: #111;
+  padding: 24px 18px;
+  font-family: 'Impact', 'Helvetica Neue', sans-serif;
+  text-align: center;
+  background-color: var(--neon-pink);
+  background-image:
+    radial-gradient(rgba(0,0,0,0.18) 1px, transparent 1.3px),
+    radial-gradient(rgba(0,0,0,0.10) 1px, transparent 1.3px);
+  background-size: 5px 5px, 9px 9px;
+  background-position: 0 0, 2px 3px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.paper-concert[data-color="neon-yellow"] { background-color: var(--neon-yellow); }
+.paper-concert[data-color="neon-green"]  { background-color: var(--neon-green); }
+.paper-concert[data-color="black"]       { background-color: var(--neon-black); color: var(--neon-yellow); }
+.paper-concert h2 {
+  margin: 0 0 12px;
+  font-size: 24px;
+  letter-spacing: 0.02em;
+  line-height: 1.0;
+  text-transform: uppercase;
+  text-shadow: 2px 2px 0 rgba(0,0,0,0.18);
+}
+.paper-concert .body {
+  font-family: 'Courier New', monospace;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  line-height: 1.5;
+}
+
+/* Matchbook — striker pinned to bottom via absolute positioning so
+   it stays put under any layout (flex / zoom / position: absolute clone). */
+.paper-matchbook {
+  position: relative;
+  width: 130px;
+  height: 180px;
+  background: var(--match-cover);
+  color: #f5e8c8;
+  padding: 16px 12px 40px;       /* bottom padding leaves room for striker */
+  font-family: 'Georgia', serif;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 2px 2px 6px 6px;
+  text-align: center;
+}
+.paper-matchbook .top { font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase; opacity: 0.85; }
+.paper-matchbook h2 { margin: 0; font-size: 16px; line-height: 1.2; font-weight: 700; }
+.paper-matchbook .striker {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 28px;
+  background:
+    repeating-linear-gradient(90deg, var(--match-stripe) 0 3px, #2a1a10 3px 6px),
+    var(--match-stripe);
+  border-top: 1px solid rgba(0,0,0,0.5);
+  border-radius: 0 0 6px 6px;
+}
+
+/* Ticket stub — landscape */
+.paper-ticket {
+  width: 240px;
+  background: var(--ticket-tan);
+  padding: 14px 16px 14px 56px;
+  font-family: 'Courier New', monospace;
+  border: 1px solid rgba(0,0,0,0.15);
+  background-image:
+    radial-gradient(circle at 12px 50%, transparent 4px, var(--ticket-tan) 4.5px),
+    repeating-linear-gradient(0deg, transparent 0 6px, rgba(0,0,0,0.15) 6px 7px);
+  background-position: 0 0, 28px 0;
+  background-repeat: no-repeat, repeat-y;
+  background-size: 30px 100%, 1px 100%;
+  position: relative;
+}
+.paper-ticket[data-color="blue"] {
+  background-color: var(--ticket-blue);
+  color: #fff;
+  background-image:
+    radial-gradient(circle at 12px 50%, transparent 4px, var(--ticket-blue) 4.5px),
+    repeating-linear-gradient(0deg, transparent 0 6px, rgba(255,255,255,0.3) 6px 7px);
+}
+.paper-ticket .stub {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%) rotate(-90deg);
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  opacity: 0.7;
+}
+.paper-ticket h2 { margin: 0 0 4px; font-size: 14px; text-transform: uppercase; letter-spacing: 0.05em; }
+.paper-ticket .body { font-size: 11px; line-height: 1.4; }
+.paper-ticket .meta { font-size: 10px; opacity: 0.7; margin-top: 6px; }
+
+/* Ribbon banner — clip-path is on the inner shape so the outer .flyer can
+   host the pushpin without getting clipped. */
+.paper-ribbon {
+  width: 240px;
+  font-family: 'Georgia', serif;
+  text-align: center;
+  background: transparent;
+  /* box-shadow is rectangular — it ignores the inner clip-path — so the
+     hover shadow around the ribbon's notches looked like the cork "zooming".
+     Override both rest + hover to drop the rectangular shadow, and use
+     `filter: drop-shadow` which DOES follow the rendered (clipped) silhouette
+     so the shadow tracks the actual ribbon edges. !important wins over the
+     generic .flyer + .flyer:hover rules. */
+  box-shadow: none !important;
+  filter: drop-shadow(2px 4px 4px rgba(0,0,0,0.28));
+  transition: transform 180ms ease, filter 180ms ease;
+}
+.paper-ribbon:hover {
+  box-shadow: none !important;
+  filter: drop-shadow(4px 8px 10px rgba(0,0,0,0.35));
+}
+.paper-ribbon .ribbon-shape {
+  background: var(--ribbon-red);
+  color: #fff;
+  padding: 14px 28px;
+  clip-path: polygon(0 0, 100% 0, 92% 50%, 100% 100%, 0 100%, 8% 50%);
+}
+.paper-ribbon[data-color="blue"] .ribbon-shape { background: var(--ribbon-blue); }
+.paper-ribbon h2 { margin: 0; font-size: 17px; font-style: italic; letter-spacing: 0.04em; font-weight: 600; }
+.paper-ribbon .body { margin: 4px 0 0; font-size: 11px; opacity: 0.9; font-family: 'Courier New', monospace; }
+
+/* common bits */
+.flyer .meta {
+  margin-top: 10px;
+  font-size: 12px;
+  opacity: 0.75;
+  font-family: 'Courier New', monospace;
+}
+.flyer .body { font-size: 13px; line-height: 1.4; margin: 0; overflow-wrap: break-word; }
+
+/* Front-side date chip — appears on paper variants whose layout doesn't already
+   include a .meta row. Small, monospace, slightly stamped feel so it reads as
+   a glance-able date marker rather than body copy. */
+.flyer .date-front {
+  margin-top: 6px;
+  font-family: 'Courier New', monospace;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  opacity: 0.78;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.paper-postit .date-front { margin-top: 8px; font-size: 12px; opacity: 0.7; }
+.paper-concert .date-front {
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 1;
+  font-family: 'Impact', 'Helvetica Neue', sans-serif;
+}
+.paper-matchbook .date-front {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  opacity: 0.7;
+  margin: 4px 0 6px;
+}
+.paper-ribbon .date-front {
+  font-size: 10px;
+  font-family: 'Courier New', monospace;
+  opacity: 0.85;
+  margin-top: 2px;
+}
+.paper-business .date-front {
+  font-size: 10px;
+  margin-top: auto;
+  padding-top: 6px;
+  opacity: 0.7;
+}
+.paper-polaroid .date-front {
+  font-size: 11px;
+  font-family: 'Permanent Marker', 'Caveat', cursive;
+  text-align: center;
+  opacity: 0.75;
+  margin-top: 2px;
+}
+/* Titles wrap at spaces and keep words whole. A single word wider than the
+   paper breaks only as a last resort — better than overflowing the edge (see
+   "EXPLORATORIUM"). Long-worded titles also drop the big papers a size via
+   .is-long-title (set in Flyer.astro) so they fit on one line first. */
+.flyer h2 {
+  overflow-wrap: break-word;
+  word-break: keep-all;
+  hyphens: none;
+}
+.flyer.is-long-title.paper-concert h2,
+.flyer.is-long-title.paper-a4 h2,
+.flyer.is-long-title.paper-halfsheet h2,
+.flyer.is-long-title.paper-index h2 {
+  font-size: 17px;
+  letter-spacing: 0;
+}
+
+/* Poster image: a small cover-cropped band at the top of bot cards that carry
+   one (concert/ticket/a4/…). Kept short so it reads as an accent, not the whole
+   card — text still leads. Bleeds to the paper edge for a printed-poster look. */
+.flyer.has-poster .poster-thumb {
+  margin: 0 0 7px;
+  text-align: center;
+  line-height: 0;
+}
+/* Whole poster, scaled down to fit within the card width and a small max
+   height — never cropped. Portrait posters end up narrower than the card and
+   sit centered; landscape ones fill the width. */
+.flyer.has-poster .poster-thumb img {
+  display: inline-block;
+  max-width: 100%;
+  max-height: 120px;
+  width: auto;
+  height: auto;
+  border-radius: 2px;
+}
+/* Expanded overlay only (`.expanded` is added solely to the measure clone and
+   the rendered front clone): reserve the poster box at its full height so the
+   OFF-SCREEN measurement — which runs before the lazy <img> loads, when the
+   image contributes 0 height — matches the rendered height once it loads.
+   Without this the card is measured ~120px short, the flip face is locked to
+   that height, and the loaded image overflows into a cropped band with the
+   title/body scrolled out of view. Scoped without `.flip` so it applies in the
+   `#measure` node too — both contexts must size identically. */
+.flyer.expanded.has-poster .poster-thumb {
+  height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ============================================================
+   ZOOM/FLIP OVERLAY
+   - Front: a fresh expanded version of the flyer with full content.
+     Uses the same paper-* class so look is preserved. CSS `zoom`
+     enlarges everything proportionally (text, padding, borders) and
+     unlike `transform: scale` it affects layout, so vertical overflow
+     scrolls naturally.
+   - Back: structured metadata (date, where, url, source).
+   ============================================================ */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  background: rgba(0,0,0,0.82);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  cursor: zoom-out;
+  perspective: 2400px;
+  padding: 24px;
+  padding-bottom: max(24px, env(safe-area-inset-bottom));
+}
+html.scroll-lock,
+body.scroll-lock {
+  overflow: hidden !important;
+  touch-action: none;
+  overscroll-behavior: contain;
+}
+.overlay.open { display: flex; }
+
+.flip {
+  position: relative;
+  transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
+  transition: transform 600ms cubic-bezier(0.4, 0.1, 0.3, 1);
+  cursor: pointer;
+  /* width/height set inline by JS */
+}
+.flip.flipped { transform: rotateY(180deg); }
+
+.flip > .face {
+  position: absolute;
+  inset: 0;
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+  transform: translateZ(0);
+  border-radius: 2px;
+  box-shadow: 0 18px 60px rgba(0,0,0,0.6);
+  overflow: hidden;
+}
+
+/* FRONT */
+.flip > .face.front {
+  background: transparent;
+  box-shadow: none;
+  overflow-y: auto;   /* allows scroll when zoomed content is taller than viewport */
+  overflow-x: hidden;
+  /* Body/html scroll-lock sets touch-action:none, which propagates to children
+     and breaks vertical scrolling within this face on iOS. Re-enable pan-y so
+     a taller-than-viewport expanded card can still be scrolled. */
+  touch-action: pan-y;
+}
+.flip > .face.front .flyer.expanded {
+  /* zoom set inline by JS */
+  display: block;
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform: none;
+  cursor: pointer;
+  box-shadow: 0 18px 60px rgba(0,0,0,0.6);
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+}
+.flip > .face.front .flyer.expanded:hover { transform: none; }
+.flip > .face.front .flyer.expanded::before { display: none; }
+/* Belt-and-suspenders: in expanded view, clip at the card boundary so any
+   body content that escapes per-variant clamps can't bleed onto the cork. */
+.flip > .face.front .flyer.expanded { overflow: hidden; }
+
+/* offscreen measurement node — keeps clone in normal layout flow,
+   so its natural width/height aren't squashed by a 0-sized parent */
+#measure {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* BACK — structured metadata view */
+.flip > .face.back {
+  transform: rotateY(180deg) translateZ(0);
+  background: var(--polaroid);
+  font-family: 'Courier New', monospace;
+  font-size: 17px;
+  line-height: 1.6;
+  color: var(--ink);
+  padding: 40px 36px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.flip > .face.back .title {
+  font-size: 26px;
+  font-weight: bold;
+  margin-bottom: 18px;
+  border-bottom: 2px solid rgba(0,0,0,0.15);
+  padding-bottom: 12px;
+}
+.flip > .face.back .row { margin: 0; }
+.flip > .face.back .row .label {
+  display: inline-block;
+  width: 80px;
+  opacity: 0.5;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.flip > .face.back .row .val { display: inline; }
+.flip > .face.back .body-row { margin-top: 14px; padding-top: 14px; border-top: 1px dashed rgba(0,0,0,0.2); }
+.flip > .face.back a { color: #1f49b2; word-break: break-all; }
+.flip > .face.back .back-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px dashed rgba(0,0,0,0.2);
+}
+/* Save-to-board picker — a dymo-styled summary opening a small board menu. */
+.save-picker { position: relative; display: inline-block; }
+.save-picker > summary { list-style: none; cursor: pointer; }
+.save-picker > summary::-webkit-details-marker { display: none; }
+.save-picker-menu { display: none; }
+.save-picker[open] > .save-picker-menu {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  background: #1c140c;
+  border: 1px solid rgba(244, 238, 220, 0.25);
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0,0,0,0.5);
+  min-width: 160px;
+}
+.save-toggle {
+  background: transparent;
+  border: none;
+  color: #f4eedc;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.save-toggle:hover { background: rgba(244, 238, 220, 0.12); }
+.save-toggle .save-check { display: inline-block; width: 1.1em; }
+
+/* Public read-only board preview (/sb/<token>). */
+.sb-page { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; }
+.sb-title { font-family: 'Permanent Marker', cursive; color: #f4eedc; margin: 0 0 4px; }
+.sb-sub { color: rgba(244,238,220,0.7); font-size: 0.9rem; margin: 0 0 24px; }
+.sb-sub a { color: inherit; }
+.sb-empty { color: rgba(244,238,220,0.7); }
+.sb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 28px;
+  align-items: start;
+}
+
+/* Share-board button — bottom-left on collection boards, for managers. */
+.share-board-btn {
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
+  z-index: 120;
+  font-family: 'Courier New', monospace;
+  font-size: 12px;
+  color: #f4eedc;
+  background: rgba(0,0,0,0.7);
+  border: 1px solid rgba(244, 238, 220, 0.28);
+  border-radius: 6px;
+  padding: 8px 10px;
+  cursor: pointer;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.4);
+}
+.share-board-btn:hover { background: rgba(0,0,0,0.92); }
+/* Dymo embossed-label styling matches the rest of the site's chrome. */
+.flip > .face.back .back-btn {
+  display: inline-block;
+  border: none;
+  cursor: pointer;
+  background: linear-gradient(180deg, #2c2c2c 0%, #181818 50%, #0a0a0a 100%);
+  color: #f4f4f4;
+  font-family: 'Helvetica Neue', sans-serif;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  padding: 8px 14px;
+  border-radius: 4px;
+  text-decoration: none;
+  text-shadow: 0 1px 0 rgba(255,255,255,0.25), 0 -1px 0 rgba(0,0,0,0.6);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.15), inset 0 -1px 0 rgba(0,0,0,0.4), 0 2px 3px rgba(0,0,0,0.4);
+  word-break: normal;
+}
+.flip > .face.back .back-btn:hover { filter: brightness(1.15); }
+.flip > .face.back .back-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed rgba(0,0,0,0.2);
+}
+.flip > .face.back .tag-chip {
+  display: inline-block;
+  font-family: 'Courier New', monospace;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  color: #1f49b2;
+  background: rgba(31, 73, 178, 0.08);
+  border: 1px solid rgba(31, 73, 178, 0.25);
+  padding: 2px 7px;
+  border-radius: 3px;
+  text-decoration: none;
+  word-break: normal;
+}
+.flip > .face.back .tag-chip:hover { background: rgba(31, 73, 178, 0.18); }
+
+.flip > .face.back .source {
+  margin-top: auto;
+  padding-top: 18px;
+  font-size: 12px;
+  opacity: 0.5;
+  border-top: 1px dashed rgba(0,0,0,0.2);
+}
+
+/* ============================================================
+   MOBILE — single column, slightly larger flyers, smaller back text
+   Self-contained block so it can't bleed into desktop styles.
+   ============================================================ */
+
+@media (max-width: 720px) {
+  .frame { --frame-w: 22px; }
+
+  /* Stack the two navigation rows: month nav, filter chips. The nav-menu
+     (hamburger) stays absolutely positioned in the top-right so it doesn't
+     occupy a third row. Absolute positioning on the bars is killed so they
+     can't overlap each other or the grid below. */
+  .header-bar,
+  .filter-bar {
+    position: static;
+    transform: none;
+    margin: 6px auto;
+    max-width: 92vw;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .nav-menu { top: 10px; right: 12px; }
+  /* Pin the header to the same coordinate system as the hamburger so they
+     visually align on row 1. Row 1: centered month label; row 2 (wrapped):
+     prev/next. Side gutters keep the centered month clear of the hamburger. */
+  /* Grid layout: month on row 1 spans all columns and self-centers (so its
+     own black box is content-sized, not row-sized); prev/next/today auto-place
+     on row 2 side-by-side. Three explicit columns so the month label centers
+     over the full nav row, including the optional "today" chip — with only
+     prev/next present, col 3 collapses to 0 width. */
+  .header-bar {
+    position: absolute;
+    top: 10px;
+    left: 0;
+    right: 0;
+    margin: 0;
+    padding: 0 56px;
+    display: grid;
+    grid-template-columns: auto auto auto;
+    justify-content: center;
+    column-gap: 8px;
+    row-gap: 6px;
+    z-index: 90;
+  }
+  .header-bar .dymo.month {
+    grid-row: 1;
+    grid-column: 1 / -1;
+    justify-self: center;
+    font-size: 12px;
+    padding: 6px 8px;
+  }
+  /* Pin prev/next to row 2 so DOM order can't auto-place them into row 1
+     ahead of the month label. DOM order is prev → today → next so row 2
+     reads: ‹ prev · ↺ today · next ›. */
+  .header-bar .dymo.nav { grid-row: 2; font-size: 10px; padding: 5px 7px; }
+  /* Reserve vertical space under the absolutely-positioned header so the
+     filter bar and grid don't slide under it. ~58px = 36px row 1 + 22px row 2. */
+  .filter-bar { margin-top: 48px; }
+  .frame { padding-top: 0; }
+
+  .grid {
+    column-width: auto;
+    column-count: 1;
+    column-gap: 0;
+    padding-top: 10px;
+  }
+  .filter-bar { max-width: 92vw; }
+  .filter-bar .dymo.filter,
+  .filter-bar details.filter-dropdown > summary { font-size: 9px; padding: 3px 7px; }
+  .flyer-cell { margin-bottom: 32px; }
+  .flyer:hover { transform: rotate(var(--rot, 0deg)); }
+
+  /* Pinned-flyer mobile sizes */
+  .paper-a4, .paper-halfsheet, .paper-concert, .paper-index,
+  .paper-ticket, .paper-ribbon { width: min(80vw, 320px); }
+  .paper-receipt   { width: min(60vw, 220px); }
+  .paper-business  { width: min(72vw, 280px); height: auto; min-height: 140px; }
+  .paper-postit    { width: min(60vw, 200px); height: min(60vw, 200px); }
+  .paper-polaroid  { width: min(72vw, 280px); }
+  .paper-matchbook { width: min(50vw, 180px); height: min(70vw, 250px); }
+
+  /* Expanded BACK on mobile — shrink text + padding so the structured
+     metadata reads comfortably inside a phone-sized flip container. */
+  .flip > .face.back {
+    font-size: 14px;
+    line-height: 1.5;
+    padding: 24px 22px;
+    gap: 8px;
+  }
+  .flip > .face.back .title {
+    font-size: 20px;
+    margin-bottom: 14px;
+    padding-bottom: 10px;
+  }
+  .flip > .face.back .row .label {
+    width: 60px;
+    font-size: 11px;
+  }
+  .flip > .face.back .body-row {
+    margin-top: 10px;
+    padding-top: 10px;
+  }
+  .flip > .face.back .source {
+    padding-top: 12px;
+    font-size: 11px;
+  }
+
+  /* When flipped to the back on mobile, expand the flip container to a
+     standardized comfortable reading size — independent of how small/short
+     the front flyer was (welcome-back ribbon, postit, business card, etc).
+     Width/height are CSS-overridden with !important to win over the inline
+     px values JS set for front-fit. The transition runs alongside the
+     rotation so the growth is mostly hidden while the back is mid-flip. */
+  .flip {
+    transition: transform 600ms cubic-bezier(0.4, 0.1, 0.3, 1),
+                width 400ms ease 100ms,
+                height 400ms ease 100ms;
+  }
+  .flip.flipped {
+    width: min(88vw, 420px) !important;
+    height: min(78vh, 640px) !important;
+  }
+}
+
+/* ============================================================
+   AUTH PAGES — /login, /signup, /account, /admin/invite
+   Plain dark layout, no corkboard frame. Same dymo-strip accents
+   on buttons so it still feels like one site.
+   ============================================================ */
+
+.auth-shell {
+  min-height: 100vh;
+  padding: 48px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  background: #1a0e05;
+  color: #f4eedc;
+}
+.auth-title {
+  font-family: 'Courier New', monospace;
+  font-size: 28px;
+  letter-spacing: 0.18em;
+  text-transform: lowercase;
+  margin: 0;
+  color: #f4eedc;
+}
+.auth-sub {
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  opacity: 0.6;
+  margin: 0;
+}
+.auth-card {
+  width: 100%;
+  max-width: 420px;
+  background: rgba(0,0,0,0.35);
+  border: 1px solid rgba(244, 238, 220, 0.12);
+  border-radius: 6px;
+  padding: 22px 22px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.auth-row { display: flex; flex-direction: column; gap: 4px; }
+.auth-row > span {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+.auth-row em.muted { font-style: normal; opacity: 0.55; text-transform: none; letter-spacing: 0.04em; }
+.auth-row input, .auth-row textarea, .auth-row select {
+  width: 100%;
+  padding: 9px 10px;
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(244, 238, 220, 0.22);
+  border-radius: 3px;
+  color: #f4eedc;
+  font: 16px/1.4 'Helvetica Neue', sans-serif;
+}
+.auth-row input:focus, .auth-row textarea:focus {
+  outline: 1px solid rgba(244,238,220,0.4);
+  border-color: rgba(244,238,220,0.4);
+}
+.auth-btn {
+  margin-top: 6px;
+  background: linear-gradient(180deg, #2c2c2c 0%, #181818 50%, #0a0a0a 100%);
+  color: #f4f4f4;
+  font-family: 'Helvetica Neue', Arial, sans-serif;
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  text-shadow: 0 1px 0 rgba(255,255,255,0.35), 0 -1px 0 rgba(0,0,0,0.7);
+  padding: 9px 14px;
+  border: none;
+  border-radius: 3px;
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,0.18),
+    inset 0 -1px 0 rgba(0,0,0,0.5),
+    0 2px 3px rgba(0,0,0,0.55);
+}
+.auth-btn:hover { color: #fff; }
+.auth-msg { margin: 0; font-size: 16px; }
+.auth-sub-msg { margin: 0; font-size: 12px; opacity: 0.65; }
+.auth-error {
+  margin: 0;
+  font-size: 12px;
+  color: #ffb6b6;
+  background: rgba(160, 40, 40, 0.18);
+  border: 1px solid rgba(255, 120, 120, 0.3);
+  padding: 6px 9px;
+  border-radius: 3px;
+}
+.auth-stub {
+  margin: 8px 0 0;
+  font-size: 11px;
+  opacity: 0.75;
+  word-break: break-all;
+}
+.auth-stub-link {
+  display: block;
+  margin-top: 6px;
+  padding: 6px 8px;
+  background: rgba(0,0,0,0.5);
+  border-radius: 3px;
+  font-family: 'Courier New', monospace;
+  font-size: 11px;
+  color: #c9c1a8;
+}
+.auth-foot { font-size: 11px; opacity: 0.6; }
+.auth-foot a { color: inherit; }
+
+.auth-list {
+  width: 100%;
+  max-width: 540px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.auth-list li {
+  background: rgba(0,0,0,0.3);
+  border: 1px solid rgba(244, 238, 220, 0.1);
+  border-radius: 4px;
+  padding: 10px 12px;
+  font-size: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.auth-list code {
+  font-family: 'Courier New', monospace;
+  font-size: 12px;
+  color: #c9c1a8;
+  background: rgba(0,0,0,0.45);
+  padding: 2px 6px;
+  border-radius: 2px;
+}
+.auth-list .muted { opacity: 0.55; font-size: 11px; }
+.auth-link-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.auth-link-row a { color: #c9c1a8; font-size: 11px; }
+
+/* ============================================================
+   FAQ — /faq · plain reading column, same dark theme as auth
+   ============================================================ */
+
+.faq-shell {
+  min-height: 100vh;
+  padding: 48px 22px 96px;
+  background: #1a0e05;
+  color: #f4eedc;
+  max-width: 720px;
+  margin: 0 auto;
+  font: 15px/1.6 'Helvetica Neue', Helvetica, Arial, sans-serif;
+}
+.faq-header {
+  border-bottom: 1px dashed rgba(244, 238, 220, 0.18);
+  padding-bottom: 18px;
+  margin-bottom: 22px;
+}
+.faq-header h1 {
+  font-family: 'Courier New', monospace;
+  font-size: 26px;
+  letter-spacing: 0.16em;
+  text-transform: lowercase;
+  margin: 0 0 6px;
+}
+.faq-header p {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  opacity: 0.55;
+}
+.faq-item {
+  margin: 22px 0;
+  padding: 0 0 18px;
+  border-bottom: 1px dashed rgba(244, 238, 220, 0.08);
+}
+.faq-item:last-of-type { border-bottom: 0; }
+.faq-item h2 {
+  font-size: 14px;
+  letter-spacing: 0.10em;
+  text-transform: lowercase;
+  color: #f4eedc;
+  margin: 0 0 8px;
+}
+.faq-item p,
+.faq-item li {
+  font-size: 14px;
+  color: rgba(244, 238, 220, 0.85);
+  margin: 6px 0;
+}
+.faq-item ol, .faq-item ul { padding-left: 22px; }
+.faq-item code {
+  font-family: 'Courier New', monospace;
+  font-size: 13px;
+  color: #c9c1a8;
+  background: rgba(0,0,0,0.4);
+  padding: 1px 5px;
+  border-radius: 2px;
+}
+.faq-item a { color: #ffd29a; }
+.faq-item a:hover { color: #fff; }
+.faq-foot {
+  margin-top: 32px;
+  font-size: 12px;
+  opacity: 0.65;
+  text-align: center;
+}
+.faq-foot a { color: inherit; }
+
+/* Composer timing block — date + start time + end time + all-day toggle. */
+.composer-form .timing-row {
+  align-items: start;
+}
+.composer-form .timing-grid {
+  display: grid;
+  grid-template-columns: auto auto auto auto;
+  align-items: center;
+  gap: 6px 10px;
+}
+.composer-form .timing-grid input[type="date"],
+.composer-form .timing-grid input[type="time"] {
+  font-size: 13px;
+  padding: 5px 6px;
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(244, 238, 220, 0.22);
+  border-radius: 3px;
+  color: inherit;
+  color-scheme: dark;
+}
+.composer-form .timing-arrow {
+  font-size: 13px;
+  opacity: 0.55;
+  text-align: center;
+}
+.composer-form .timing-grid .all-day {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  opacity: 0.85;
+  margin-top: 2px;
+}
+.composer-form .timing-grid .all-day input { width: auto; }
+.composer-form .timing-help {
+  grid-column: 1 / -1;
+  margin: 2px 0 0;
+  font-size: 11px;
+  opacity: 0.55;
+  font-style: italic;
+}
+@media (max-width: 720px) {
+  .composer-form .timing-grid { grid-template-columns: 1fr 1fr; }
+  .composer-form .timing-arrow { display: none; }
+}
+
+/* ============================================================
+   MOBILE — auth + faq tightening
+   ============================================================ */
+@media (max-width: 720px) {
+  .auth-shell {
+    padding: 28px 14px 64px;
+    gap: 14px;
+  }
+  .auth-title { font-size: 22px; }
+  .auth-card {
+    padding: 16px 14px;
+    gap: 10px;
+  }
+  .auth-row > span { font-size: 9.5px; }
+  .auth-row input,
+  .auth-row textarea,
+  .auth-row select {
+    padding: 10px 10px;
+    font-size: 16px;   /* iOS auto-zoom defeater */
+  }
+  .auth-list li {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .auth-list li > div { width: 100%; }
+  .auth-list .auth-link-row a {
+    word-break: break-all;
+    font-size: 10.5px;
+  }
+  .auth-btn {
+    padding: 10px 14px;
+    font-size: 11px;
+    width: 100%;
+    text-align: center;
+  }
+  .auth-stub-link {
+    font-size: 10.5px;
+    word-break: break-all;
+  }
+  .auth-foot { text-align: center; line-height: 1.8; }
+
+  .faq-shell {
+    padding: 28px 16px 64px;
+    font-size: 14.5px;
+  }
+  .faq-header h1 { font-size: 22px; }
+  .faq-header p { font-size: 11px; }
+  .faq-item { margin: 16px 0; padding-bottom: 14px; }
+  .faq-item h2 { font-size: 13.5px; }
+  .faq-item p, .faq-item li { font-size: 13.5px; }
+  .faq-item ul, .faq-item ol { padding-left: 18px; }
+  .faq-item code { font-size: 12px; word-break: break-word; }
+}
+
+/* Safe-area padding for installed PWAs / iOS notch / home indicator. */
+@supports (padding: max(0px)) {
+  .auth-shell, .faq-shell {
+    padding-left: max(14px, env(safe-area-inset-left));
+    padding-right: max(14px, env(safe-area-inset-right));
+    padding-bottom: max(64px, env(safe-area-inset-bottom));
+  }
+}
+
+/* Board switcher in mode-bar — small dropdown listing the user's boards. */
+.mode-bar details.board-switcher { position: relative; display: inline-flex; }
+.mode-bar details.board-switcher > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.mode-bar details.board-switcher > summary::-webkit-details-marker { display: none; }
+.mode-bar details.board-switcher .dropdown-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  background: rgba(0,0,0,0.94);
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+  z-index: 200;
+  min-width: 180px;
+}
+.mode-bar details.board-switcher .dropdown-menu .dymo.filter {
+  font-size: 11px;
+  padding: 6px 10px;
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .mode-bar details.board-switcher .dropdown-menu {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    right: auto;
+    transform: translate(-50%, -50%);
+    min-width: 200px;
+    max-width: 80vw;
+  }
+}
+
+/* ============================================================
+   PHASE 8 — RSVP, stickers, comments
+   ============================================================ */
+
+/* Popularity stickers — CSS-only overlays on the front of a flyer when its
+   RSVP count crosses a threshold. Applied via [data-rsvp-tier] on .flyer. */
+.flyer { /* establishes positioning context for stickers */ }
+.flyer[data-rsvp-tier="hot"]::before {
+  content: 'HOT';
+  position: absolute;
+  top: 8px;
+  left: -10px;
+  z-index: 4;
+  padding: 4px 12px 4px 14px;
+  background: linear-gradient(135deg, #e02828 0%, #a01010 100%);
+  color: #fff;
+  font-family: 'Helvetica Neue', sans-serif;
+  font-weight: 900;
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  border-radius: 2px;
+  box-shadow: 1px 2px 4px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.25);
+  text-shadow: 0 -1px 0 rgba(0,0,0,0.4);
+  transform: rotate(-7deg);
+  pointer-events: none;
+}
+.flyer[data-rsvp-tier="going-big"]::before {
+  content: 'GOING BIG';
+  position: absolute;
+  top: 12px;
+  left: -14px;
+  z-index: 4;
+  padding: 5px 14px;
+  background: linear-gradient(135deg, #ffd86a 0%, #b08820 50%, #ffd86a 100%);
+  color: #2a2418;
+  font-family: 'Helvetica Neue', sans-serif;
+  font-weight: 900;
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  border: 1px solid rgba(120,80,10,0.5);
+  box-shadow: 2px 3px 6px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.6);
+  transform: rotate(-5deg);
+  pointer-events: none;
+}
+
+/* RSVP button on card back */
+.back-btn.rsvp-btn[data-attending="1"] {
+  background: rgba(120, 200, 120, 0.12);
+  border-color: rgba(120, 200, 120, 0.45);
+}
+.back-btn .rsvp-count { font-weight: 700; opacity: 0.85; }
+
+/* Comments section on card back */
+.back-comments {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(0,0,0,0.18);
+  font-size: 12px;
+}
+.back-comments-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  margin-bottom: 8px;
+  padding-right: 4px;
+}
+.back-comment {
+  background: rgba(0,0,0,0.04);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+.back-comment-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  opacity: 0.75;
+  margin-bottom: 3px;
+}
+.back-comment-author { font-weight: 700; }
+.back-comment-when { margin-left: auto; opacity: 0.6; }
+.back-comment-del {
+  background: transparent;
+  border: none;
+  color: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  opacity: 0.4;
+  padding: 0 4px;
+}
+.back-comment-del:hover { opacity: 1; color: #c2281f; }
+.back-comment-edit {
+  background: transparent;
+  border: none;
+  color: inherit;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  opacity: 0.4;
+  padding: 0 4px;
+}
+.back-comment-edit:hover { opacity: 1; }
+.back-comment-edited { opacity: 0.6; font-style: italic; }
+.back-comment-edit-save,
+.back-comment-edit-cancel { margin-top: 4px; margin-right: 6px; font-size: 11px; }
+.back-comment-body { font-size: 12px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
+.back-comments-empty {
+  font-size: 11px;
+  opacity: 0.55;
+  font-style: italic;
+  padding: 4px 0;
+}
+.back-comment-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.back-comment-input {
+  width: 100%;
+  padding: 6px 8px;
+  font: 13px/1.4 'Helvetica Neue', sans-serif;
+  background: rgba(0,0,0,0.04);
+  border: 1px solid rgba(0,0,0,0.18);
+  border-radius: 3px;
+  resize: vertical;
+  color: inherit;
+}
+
+/* Stamp strip — circle "stamps" rendered at the bottom of the card back for
+   every user who's RSVP'd. Lazy-loaded on flip; populated by loadStampStrip(). */
+.flip > .face.back .stamp-strip {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(0,0,0,0.18);
+}
+.flip > .face.back .stamp-strip-label {
+  font-family: 'Courier New', monospace;
+  font-size: 11px;
+  opacity: 0.55;
+  letter-spacing: 0.04em;
+  text-transform: lowercase;
+  margin-bottom: 6px;
+}
+.flip > .face.back .stamp-strip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.flip > .face.back .stamp {
+  display: inline-block;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #f4ecd6;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.2), 0 0 0 1.5px rgba(255,255,255,0.6) inset;
+  transition: transform 0.12s ease;
+}
+.flip > .face.back .stamp:hover { transform: scale(1.12) rotate(-3deg); }
+.flip > .face.back .stamp img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* Image-position picker in the composer — 3×3 grid mapping to CSS
+   object-position keywords. */
+.image-pos-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 22px);
+  grid-template-rows: repeat(3, 22px);
+  gap: 4px;
+}
+.image-pos-grid button {
+  width: 22px;
+  height: 22px;
+  background: rgba(255,255,255,0.10);
+  border: 1px solid rgba(244,238,220,0.25);
+  border-radius: 2px;
+  cursor: pointer;
+  padding: 0;
+}
+.image-pos-grid button[aria-pressed="true"] {
+  background: rgba(255, 210, 130, 0.5);
+  border-color: rgba(255, 210, 130, 0.9);
+}
+
+/* Username autocomplete dropdown on /account/boards/<slug> */
+.username-suggest {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  margin-top: 4px;
+  background: rgba(0,0,0,0.96);
+  border: 1px solid rgba(244,238,220,0.18);
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+  z-index: 200;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.username-suggest button {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  background: transparent;
+  border: none;
+  color: #f4eedc;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.username-suggest button:hover {
+  background: rgba(255,255,255,0.06);
+}
+
+.auth-btn.danger-btn {
+  background: linear-gradient(180deg, #4a1010 0%, #2a0606 100%);
+  color: #ffb6b6;
+}
+.auth-btn.danger-btn:hover { color: #fff; }
+details.auth-card.danger > summary {
+  cursor: pointer;
+  opacity: 0.75;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #ffb6b6;
+}
+
+/* ============================================================
+   MOBILE — pass over Phase 7/8 additions
+   ============================================================ */
+@media (max-width: 720px) {
+  /* Stickers (HOT / GOING BIG): the desktop rule offsets them off the
+     left edge by -10/-14px so they "stick out" of the card. On mobile the
+     viewport edge crops that. Bring them mostly inside the card. */
+  .flyer[data-rsvp-tier="hot"]::before {
+    left: 2px;
+    font-size: 10px;
+    padding: 3px 9px;
+  }
+  .flyer[data-rsvp-tier="going-big"]::before {
+    left: 2px;
+    font-size: 10px;
+    padding: 4px 11px;
+  }
+
+  /* Card back actions get more vertical breathing room and full-tap-target
+     touch sizes. Buttons stack one-per-row when they don't fit. */
+  .flip > .face.back .back-actions { gap: 8px; }
+  .flip > .face.back .back-btn {
+    padding: 10px 12px;
+    font-size: 13px;
+    min-height: 38px;
+    line-height: 1.2;
+  }
+
+  /* Comments on card back — tighten the list height to leave room for the
+     compose box, and make the input bigger so iOS doesn't auto-zoom. */
+  .back-comments { font-size: 13px; }
+  .back-comments-list {
+    max-height: 160px;
+    margin-bottom: 6px;
+  }
+  .back-comment-body { font-size: 13px; }
+  .back-comment-input {
+    font-size: 16px;     /* defeats iOS auto-zoom on focus */
+    padding: 8px 10px;
+  }
+  .back-comment-form button[type="submit"] {
+    width: 100%;
+    padding: 10px;
+    min-height: 40px;
+  }
+
+  /* Mode-bar with 5–6 chips: tighten font + padding so they fit on one or
+     two rows without breaking awkwardly. */
+  .mode-bar { gap: 4px; row-gap: 6px; max-width: 96vw; }
+  .mode-bar .dymo.mode {
+    font-size: 9.5px;
+    padding: 4px 8px;
+    letter-spacing: 0.10em;
+  }
+
+  /* Board switcher dropdown: keep the menu items at 16px-equivalent touch
+     targets even at this scale. */
+  .mode-bar details.board-switcher .dropdown-menu {
+    padding: 10px;
+    gap: 6px;
+  }
+  .mode-bar details.board-switcher .dropdown-menu .dymo.filter {
+    font-size: 12px;
+    padding: 8px 12px;
+    min-height: 36px;
+    display: flex;
+    align-items: center;
+  }
+
+  /* Username autocomplete dropdown on /account/boards/<slug> */
+  .username-suggest button {
+    padding: 12px 10px;
+    font-size: 14px;
+    min-height: 44px;
+  }
+
+  /* /admin/users — when the user list has many fields per row, prefer the
+     row content stack and float the action cluster to full width. */
+  .auth-list .auth-link-row { width: 100%; gap: 8px; }
+  .auth-list .auth-link-row .auth-btn { flex: 1; text-align: center; }
+
+  /* Image position 3×3 picker — bump tap target on phones. */
+  .image-pos-grid {
+    grid-template-columns: repeat(3, 32px);
+    grid-template-rows: repeat(3, 32px);
+    gap: 6px;
+  }
+  .image-pos-grid button { width: 32px; height: 32px; }
+
+  /* Composer timing-row labels get a hair more room on phones. */
+  .composer-form .timing-row > span { font-size: 9px; }
+
+  /* Request-access details on /login: when expanded, give the textarea
+     enough room. */
+  .auth-card.request-access > summary {
+    cursor: pointer;
+    font-size: 12px;
+    padding: 6px 0;
+    opacity: 0.75;
+    list-style: none;
+  }
+  .auth-card.request-access textarea {
+    font-size: 16px;
+    padding: 8px 10px;
+    width: 100%;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(244,238,220,0.22);
+    border-radius: 3px;
+    color: #f4eedc;
+  }
+
+  /* Danger zone collapsible — tap target. */
+  details.auth-card.danger > summary {
+    padding: 8px 0;
+    min-height: 28px;
+  }
+}
+
+/* Make request-access summary nicer on desktop too. */
+.auth-card.request-access > summary {
+  cursor: pointer;
+  opacity: 0.75;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: lowercase;
+}
+.auth-card.request-access > summary::-webkit-details-marker { display: none; }
+.auth-card.request-access textarea {
+  width: 100%;
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(244,238,220,0.22);
+  border-radius: 3px;
+  color: #f4eedc;
+  padding: 8px 10px;
+  font: 14px/1.4 'Helvetica Neue', sans-serif;
+  resize: vertical;
+}
+
+/* ============================================================
+   READABILITY PASS — auth/admin pages were too tight on both
+   desktop and mobile. Bump core text + labels a couple points,
+   widen the card a touch, and give list rows a real font size.
+   ============================================================ */
+.auth-shell { font-size: 14.5px; }
+.auth-card { padding: 24px 22px 20px; gap: 14px; max-width: 480px; }
+.auth-row > span { font-size: 12px; letter-spacing: 0.10em; opacity: 0.75; }
+.auth-row em.muted { font-size: 11px; }
+.auth-row input,
+.auth-row textarea,
+.auth-row select {
+  padding: 10px 12px;
+  font: 16px/1.4 'Helvetica Neue', sans-serif;
+}
+.auth-btn { padding: 10px 16px; font-size: 12px; letter-spacing: 0.16em; }
+.auth-msg { font-size: 15px; }
+.auth-sub-msg { font-size: 13px; opacity: 0.78; }
+.auth-list li { font-size: 14px; padding: 12px 14px; gap: 10px; }
+.auth-list code { font-size: 13px; }
+.auth-list .muted { font-size: 12.5px; opacity: 0.65; }
+.auth-list .auth-link-row a { font-size: 13px; }
+.auth-stub-link { font-size: 12.5px; padding: 8px 10px; line-height: 1.5; }
+.auth-error { font-size: 13px; padding: 8px 11px; }
+.auth-foot { font-size: 13px; opacity: 0.7; line-height: 1.8; }
+
+@media (max-width: 720px) {
+  .auth-shell { font-size: 14.5px; padding: 28px 14px 64px; }
+  .auth-card { padding: 20px 16px 16px; max-width: 100%; }
+  .auth-title { font-size: 24px; }
+  .auth-row > span { font-size: 11.5px; }
+  .auth-row input,
+  .auth-row textarea,
+  .auth-row select { padding: 11px 12px; font-size: 16px; }
+  .auth-btn { font-size: 12px; padding: 11px 16px; min-height: 42px; }
+  .auth-list li { font-size: 14px; padding: 13px 14px; }
+  .auth-list code { font-size: 13px; word-break: break-all; }
+  .auth-foot { font-size: 13.5px; line-height: 2; }
+}
+
+/* ---------- Phase 9: continuous feed ---------- */
+
+/* Body bg shows during iOS scroll bounce + briefly when the corkboard hasn't
+   painted yet. The old dark brown (#1a0e05) looked like the page was broken;
+   a darker cork-edge tone reads as "shadow under the board" instead. */
+html, body { background: #2a1809; }
+
+/* Top progress bar — fires on link click in Base.astro. Lives outside the
+   .frame so the wood border doesn't clip it. */
+#page-loading-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0%;
+  height: 3px;
+  background: linear-gradient(90deg, #1e8e8e 0%, #36c6c6 50%, #1e8e8e 100%);
+  z-index: 9999;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+#page-loading-bar.active {
+  opacity: 1;
+  width: 78%;
+  transition: width 8s cubic-bezier(0.1, 0.5, 0.4, 1), opacity 100ms ease;
+}
+#page-loading-bar.done {
+  opacity: 0;
+  width: 100%;
+  transition: opacity 300ms ease, width 200ms ease;
+}
+
+/* Feed pages now share the same .board:has(.back-to-feed) natural-flow rule
+   as non-feed pages (see further down) — single top-left chip + centered
+   title in .header-bar + filter chips below. The old stacked feed-header
+   ruleset was removed in favor of that unified layout. */
+/* Title banner — kept compact so it doesn't visually dominate the corkboard.
+   "what's happening" / "what happened" / "back room · may 2026" all use this. */
+.dymo.feed-heading {
+  text-transform: lowercase;
+  letter-spacing: 0.14em;
+  font-size: 12px;
+  padding: 5px 10px;
+}
+.board:has(.back-to-feed) .header-bar .dymo.month {
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  padding: 5px 10px;
+}
+
+/* Month-grouped sections. Each section uses the unmodified .grid (CSS-columns
+   masonry) so cards pack top-down per column with no big "white" gaps. The
+   sections themselves stack vertically — current month at top, then next,
+   etc. — so chronological progression advances by month-section. */
+.feed-months {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  padding-top: 4px;
+}
+.feed-month { position: relative; }
+.feed-month-label-wrap {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 10px;
+}
+.dymo.feed-month-label {
+  font-size: 12px;
+  padding: 5px 12px;
+  letter-spacing: 0.18em;
+}
+.feed-month .grid {
+  padding-top: 6px;
+}
+
+.feed-load-more {
+  display: flex;
+  justify-content: center;
+  padding: 40px 0 60px;
+}
+.feed-load-more .dymo.nav { font-size: 12px; padding: 8px 14px; }
+
+.feed-sentinel {
+  display: flex;
+  justify-content: center;
+  padding: 40px 0 60px;
+  min-height: 60px;
+}
+.feed-sentinel[hidden] { display: none; }
+.feed-sentinel-label {
+  font-family: 'Courier New', monospace;
+  font-size: 12px;
+  color: rgba(245, 232, 200, 0.55);
+  letter-spacing: 0.12em;
+}
+
+@media (max-width: 720px) {
+  .dymo.feed-heading { font-size: 13px; }
+  .dymo.nav.feed-toggle { font-size: 10px; }
+  .dymo.feed-month-label { font-size: 11px; padding: 4px 10px; }
+  .frame.feed-mode .filter-bar { margin-top: 6px; margin-bottom: 10px; }
+  /* Mobile defaults set .filter-bar { margin-top: 48px } to clear the abs-
+     positioned header — feed-mode header is in normal flow so that gap is
+     redundant and shoves the cards below the fold. */
+  .feed-months { gap: 18px; padding-top: 0; }
+}
+
+.mention { color: #1b5e9c; text-decoration: none; font-weight: 600; }
+.mention:hover { text-decoration: underline; }
+
+.mention-ac {
+  z-index: 9999; background: #fffdf5; border: 1px solid #cbb893;
+  box-shadow: 0 4px 14px rgba(0,0,0,.18); border-radius: 6px; overflow: hidden;
+  max-height: 220px; overflow-y: auto; font-size: 14px;
+}
+.mention-ac-opt {
+  display: block; width: 100%; text-align: left; padding: 7px 10px;
+  background: none; border: 0; cursor: pointer; font: inherit; color: #222;
+}
+.mention-ac-opt:hover { background: #f0e7cf; }
+
+.reaction-badge {
+  position: absolute;
+  bottom: 4px;
+  right: 6px;
+  display: flex;
+  gap: 4px;
+  font-size: 0.66rem;
+  line-height: 1;
+  pointer-events: none;
+}
+.reaction-badge-item {
+  background: rgba(255, 255, 255, 0.82);
+  border-radius: 8px;
+  padding: 1px 4px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  white-space: nowrap;
+}
+/* Expanded card: bottom-right holds the pin button + the full bar is on the back. */
+.flyer.expanded .reaction-badge { display: none; }
+
+.back-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.reaction-btn {
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  background: rgba(255, 255, 255, 0.7);
+  border-radius: 14px;
+  padding: 3px 9px;
+  font-size: 0.95rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.reaction-btn.on {
+  background: #ffe9a8;
+  border-color: #d9a300;
+}
+.reaction-btn .reaction-n {
+  font-size: 0.75rem;
+  min-width: 0.6em;
+}
+.field-with-emoji {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  flex: 1;
+}
+.field-with-emoji > input,
+.field-with-emoji > textarea {
+  flex: 1;
+}
+.emoji-trigger {
+  background: none;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 1.05rem;
+  line-height: 1;
+  padding: 4px 6px;
+}
+.emoji-panel {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  z-index: 50;
+  margin-top: 4px;
+  width: 16rem;
+  max-height: 12rem;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 2px;
+  padding: 6px;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+}
+.emoji-cell {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 1.15rem;
+  padding: 3px;
+  border-radius: 5px;
+}
+.emoji-cell:hover { background: #f0e6cf; }
+.photo-section.drag-over {
+  outline: 2px dashed #d9a300;
+  outline-offset: 3px;
+  background: rgba(255, 233, 168, 0.35);
+  border-radius: 6px;
+}
+
+.share-page {
+  max-width: 36rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 4rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.25rem;
+}
+.share-card { transform: none; }
+.share-details {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.85);
+  border-radius: 10px;
+  padding: 1rem 1.1rem;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+}
+.share-row { display: flex; gap: 0.6rem; margin-bottom: 0.35rem; }
+.share-row .label { font-weight: 600; min-width: 3.2rem; opacity: 0.7; }
+.share-body { margin: 0.6rem 0; white-space: pre-wrap; }
+.share-reactions { display: flex; flex-wrap: wrap; gap: 6px; margin: 0.8rem 0; }
+.share-reactions:empty { display: none; }
+.share-cta { margin-top: 0.8rem; }

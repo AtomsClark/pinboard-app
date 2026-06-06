@@ -1,0 +1,100 @@
+---
+/**
+ * Phase 9: continuous chronological feed.
+ *
+ * Default view is "upcoming" — today at the top of the page, scrolling down
+ * advances into the future. Manual posts hang on for 7 days past their date
+ * (see src/lib/feed.ts), so a concert photo posted yesterday doesn't vanish
+ * overnight. Bot posts disappear the day after.
+ *
+ * "past" view (?view=past) inverts: most-recent-past at top, scroll down for
+ * older. Cursor-paginated via ?before=<ms> + a "load older" link at the foot.
+ *
+ * The old per-month curated view is preserved at /classic (and /m/<YYYY-MM>
+ * remains unchanged for archive deep-links).
+ */
+import Base from '../layouts/Base.astro';
+import Board from '../components/Board.astro';
+import Onboarding from '../components/Onboarding.astro';
+import { listFeed, type FeedDirection } from '../lib/feed.ts';
+import { thisMonthKey } from '../lib/months.ts';
+
+const url = new URL(Astro.request.url);
+const view = url.searchParams.get('view') === 'past' ? 'past' : 'upcoming';
+const beforeStr = url.searchParams.get('before');
+const before = beforeStr && /^\d+$/.test(beforeStr) ? +beforeStr : undefined;
+const sourceFilter = url.searchParams.get('source') ?? undefined;
+const q = url.searchParams.get('q') ?? '';
+const qTitle = url.searchParams.get('qTitle') ?? '';
+const qWhere = url.searchParams.get('qWhere') ?? '';
+const paperFilter = url.searchParams.get('paper') ?? '';
+const tagFilter = url.searchParams.get('tag') ?? '';
+const tagsAll = tagFilter.split(/[+,\s]+/).map((s) => s.toLowerCase().replace(/[^a-z0-9-]/g, '')).filter(Boolean);
+const isSearching = !!(q || qTitle || qWhere || paperFilter || tagsAll.length);
+
+const direction: FeedDirection = view;
+// Small initial batch; the rest streams in client-side via IntersectionObserver
+// + /api/feed. Slashes first-paint payload + JS-blob size dramatically.
+const PAGE_LIMIT = 40;
+
+const { posts, nextCursor, todayMs } = await listFeed(Astro.locals, {
+  direction,
+  before: direction === 'past' ? before : undefined,
+  limit: PAGE_LIMIT,
+  // Upcoming stays curated (featured=1). When the user is actively searching,
+  // drop the featured filter so we search the entire corpus, not just the wall.
+  // Past view opens up the archive — every bot row we ingested, pinned or not.
+  featuredOnly: direction === 'upcoming' && !isSearching,
+  source: sourceFilter,
+  q: q || undefined,
+  qTitle: qTitle || undefined,
+  qWhere: qWhere || undefined,
+  paper: paperFilter || undefined,
+  tagsAll: tagsAll.length ? tagsAll : undefined,
+});
+
+// Filter chips on the feed are static — there will always be both manual and
+// bot sources at this scale. Skipping the previous `listSources()` DISTINCT
+// scan trims ~100-300ms off every feed pageload (it scanned the full posts
+// table).
+const filterChips = [
+  { label: 'all', value: null },
+  { label: 'originals', value: 'manual' },
+  { label: 'bot', value: 'bot' },
+];
+
+const heading = direction === 'upcoming' ? 'on the wall now' : 'past posts';
+// JS-driven infinite scroll replaces the old "load older" link; we still
+// expose a no-JS fallback for past view via the link Board renders when
+// loadOlderHref is set.
+const loadOlderHref = direction === 'past' && nextCursor != null
+  ? `/?view=past&before=${nextCursor}`
+  : null;
+
+// The Board still wants a monthKey for shuffle seed + sub-links (back room
+// etc.). In feed mode shuffle is bypassed, but the back-room link reads it.
+const monthKey = thisMonthKey();
+const sessionUser = Astro.locals.user;
+const forceTour = url.searchParams.get('tour') === '1';
+const showOnboarding = !!sessionUser && (forceTour || !sessionUser.onboarded_at);
+---
+<Base title={direction === 'upcoming' ? 'Pinboard' : 'Pinboard · past'}>
+  <Board
+    posts={posts}
+    monthKey={monthKey}
+    monthLabel={heading}
+    filterChips={filterChips}
+    sourceFilter={sourceFilter}
+    feedMode={true}
+    feedDirection={direction}
+    loadOlderHref={loadOlderHref}
+    feedInitialCursor={nextCursor}
+    todayMs={todayMs}
+    q={q}
+    qTitle={qTitle}
+    qWhere={qWhere}
+    paperFilter={paperFilter}
+    tagFilter={tagFilter}
+  />
+  {showOnboarding && <Onboarding user={sessionUser} forceOpen={forceTour} />}
+</Base>

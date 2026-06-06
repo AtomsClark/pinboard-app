@@ -1,0 +1,37 @@
+{
+  "name": "bulletin",
+  "type": "module",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "astro": "astro",
+    "db:migrate": "wrangler d1 migrations apply pinboard --local",
+    "db:migrate:remote": "wrangler d1 migrations apply pinboard --remote",
+    "db:seed": "node scripts/seed.mjs",
+    "db:seed:remote": "node scripts/seed.mjs --remote",
+    "db:reset": "rm -rf .wrangler/state/v3/d1 && npm run db:migrate && npm run db:seed",
+    "bot:run": "curl -fsS -X POST -H \"x-ingest-secret: $(grep ^INGEST_SECRET .dev.vars | cut -d= -f2)\" http://localhost:4321/api/ingest",
+    "test": "vitest run",
+    "test:unit": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "test:e2e:install": "playwright install --with-deps",
+    "test:e2e:ui": "playwright test --ui",
+    "test:all": "npm run test:unit && npm run test:e2e",
+    "predeploy": "npm run test:unit && npm run build",
+    "deploy": "wrangler deploy",
+    "deploy:full": "npm run test:all && npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "@astrojs/cloudflare": "^12.0.0",
+    "astro": "^5.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.60.0",
+    "@vitest/coverage-v8": "^4.1.6",
+    "vitest": "^4.1.6"
+  }
+}

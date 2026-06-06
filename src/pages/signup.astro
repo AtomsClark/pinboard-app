@@ -1,0 +1,47 @@
+---
+import Base from '../layouts/Base.astro';
+import { findUserByUsername, setUsername } from '../lib/auth.ts';
+import { ensurePersonalBoard } from '../lib/boards.ts';
+
+const user = Astro.locals.user;
+if (!user) return Astro.redirect('/login');
+
+let error = '';
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const username = String(form.get('username') ?? '').trim().toLowerCase();
+  const displayName = String(form.get('display_name') ?? '').trim() || null;
+  if (!/^[a-z0-9_]{2,24}$/.test(username)) {
+    error = 'username must be 2–24 chars, lowercase letters/numbers/underscore.';
+  } else {
+    const db = Astro.locals.runtime?.env?.DB;
+    const clash = await findUserByUsername(db, username);
+    if (clash && clash.id !== user.id) {
+      error = 'that username is taken.';
+    } else {
+      await setUsername(db, user.id, username, displayName);
+      // First-time personal board, slug = username. Idempotent.
+      await ensurePersonalBoard(db, { id: user.id, username });
+      return Astro.redirect('/');
+    }
+  }
+}
+---
+<Base title="finish signup · pinboard">
+  <main class="auth-shell">
+    <h1 class="auth-title">welcome</h1>
+    <p class="auth-sub">pick a username · you can change the display name later</p>
+    <form class="auth-card" method="post">
+      <label class="auth-row">
+        <span>username</span>
+        <input type="text" name="username" required minlength="2" maxlength="24" pattern="[a-z0-9_]+" placeholder="lowercase, no spaces" autofocus value={user.username ?? ''} />
+      </label>
+      <label class="auth-row">
+        <span>display name <em class="muted">(optional)</em></span>
+        <input type="text" name="display_name" maxlength="60" placeholder="how you appear on cards" value={user.display_name ?? ''} />
+      </label>
+      {error && <p class="auth-error">{error}</p>}
+      <button type="submit" class="auth-btn">continue</button>
+    </form>
+  </main>
+</Base>

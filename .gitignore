@@ -1,0 +1,17 @@
+node_modules
+dist
+.astro
+.wrangler
+.env
+.env.*
+!.env.example
+.dev.vars
+db/seed*.sql
+*.log
+.DS_Store
+.claude/settings.local.json
+.mockups/
+# (appending)
+test-results/
+playwright-report/
+.superpowers/

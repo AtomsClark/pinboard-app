@@ -1,0 +1,9 @@
+---
+import { getDB, readSessionCookie, destroySession, clearSessionCookie } from '../lib/auth.ts';
+const db = getDB(Astro);
+const sid = readSessionCookie(Astro);
+if (db && sid) await destroySession(db, sid);
+clearSessionCookie(Astro);
+return Astro.redirect('/login');
+---
+<p>signing out…</p>

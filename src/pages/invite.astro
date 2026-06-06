@@ -1,0 +1,102 @@
+---
+import Base from '../layouts/Base.astro';
+import BackToFeed from '../components/BackToFeed.astro';
+import NavMenu from '../components/NavMenu.astro';
+import {
+  createInvite, revokeInvite, findInvite,
+  listInvitesByIssuer, remainingInviteBudget, inviteStatus, isAdmin,
+  MEMBER_INVITE_BUDGET,
+} from '../lib/auth.ts';
+
+const user = Astro.locals.user;
+if (!user) return Astro.redirect('/login?next=/invite');
+const db = Astro.locals.runtime?.env?.DB;
+const admin = isAdmin(user);
+
+let invites = await listInvitesByIssuer(db, user.id);
+let notice = '';
+let error = '';
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const action = String(form.get('action') ?? '');
+  if (action === 'create') {
+    if (!admin && remainingInviteBudget(invites) <= 0) {
+      error = "you're out of invites — revoke an unused one to free a slot.";
+    } else {
+      const inv = await createInvite(db, { issuedBy: user.id, kind: 'single' });
+      invites = [{ ...inv, redeemed_username: null, redeemed_display_name: null }, ...invites];
+      notice = 'new invite created — copy its link below.';
+    }
+  } else if (action === 'revoke') {
+    const code = String(form.get('code') ?? '');
+    const inv = await findInvite(db, code);
+    if (inv && (admin || inv.issued_by === user.id)) {
+      await revokeInvite(db, code);
+      invites = await listInvitesByIssuer(db, user.id);
+      notice = `revoked ${code}`;
+    } else {
+      error = 'that invite is not yours to revoke.';
+    }
+  }
+}
+
+const remaining = remainingInviteBudget(invites);
+const origin = new URL(Astro.request.url).origin;
+function inviteUrl(code: string): string {
+  return `${origin}/login?invite=${encodeURIComponent(code)}`;
+}
+function fmtTime(ms: number | null): string {
+  return ms ? new Date(ms).toLocaleDateString() : '—';
+}
+---
+<Base title="invite · pinboard">
+  <BackToFeed />
+  <NavMenu />
+  <main class="auth-shell">
+    <h1 class="auth-title">invite a friend</h1>
+    {admin ? (
+      <p class="auth-sub">you're an admin — unlimited invites via <a href="/admin/invite">admin tools</a>.</p>
+    ) : (
+      <p class="auth-sub">you have <strong>{remaining}</strong> of {MEMBER_INVITE_BUDGET} invites left</p>
+    )}
+    {notice && <p class="auth-msg" style="color:#b8e6b8">{notice}</p>}
+    {error && <p class="auth-error">{error}</p>}
+
+    {(admin || remaining > 0) && (
+      <form class="auth-card" method="post">
+        <input type="hidden" name="action" value="create" />
+        <p class="auth-sub-msg">creates a single-use link you can send to one person.</p>
+        <button type="submit" class="auth-btn">create invite</button>
+      </form>
+    )}
+
+    <ul class="auth-list">
+      {invites.map((inv) => {
+        const status = inviteStatus(inv);
+        return (
+          <li>
+            <div>
+              {status === 'redeemed' ? (
+                <div>redeemed by <strong>@{inv.redeemed_username ?? 'someone'}</strong></div>
+              ) : status === 'revoked' ? (
+                <div class="muted">revoked</div>
+              ) : (
+                <div class="auth-link-row"><a href={inviteUrl(inv.code)}>{inviteUrl(inv.code)}</a></div>
+              )}
+              <div class="muted">created {fmtTime(inv.created_at)}{inv.label ? ` · ${inv.label}` : ''}</div>
+            </div>
+            {status === 'unused' && (
+              <form method="post">
+                <input type="hidden" name="action" value="revoke" />
+                <input type="hidden" name="code" value={inv.code} />
+                <button type="submit" class="auth-btn">revoke</button>
+              </form>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+
+    <p class="auth-foot"><a href="/members">‹ members</a> · <a href="/">wall</a> · <a href="/account">account</a></p>
+  </main>
+</Base>

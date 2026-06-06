@@ -1,0 +1,202 @@
+---
+import Base from '../../../layouts/Base.astro';
+import {
+  findBoard, userCanManage, listMembers, removeMember, addMember,
+  createBoardInvite, listBoardInvites, deleteBoard, updateBoard,
+} from '../../../lib/boards.ts';
+import { findUserByUsername } from '../../../lib/auth.ts';
+import BackToFeed from '../../../components/BackToFeed.astro';
+import NavMenu from '../../../components/NavMenu.astro';
+
+const slug = Astro.params.slug ?? '';
+const user = Astro.locals.user;
+if (!user) return Astro.redirect('/login');
+const db = Astro.locals.runtime?.env?.DB;
+
+const board = await findBoard(db, slug);
+if (!board || board.slug === 'public') return new Response('not found', { status: 404 });
+if (!(await userCanManage(db, slug, user.id))) return new Response('forbidden', { status: 403 });
+
+let notice = '';
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const action = String(form.get('action') ?? '');
+  if (action === 'invite') {
+    const label = String(form.get('label') ?? '').trim() || null;
+    const maxUses = parseInt(String(form.get('max_uses') ?? '1'), 10) || 1;
+    const ttlDays = parseInt(String(form.get('ttl_days') ?? '0'), 10) || undefined;
+    const inv = await createBoardInvite(db, { boardSlug: slug, issuedBy: user.id, label, maxUses, ttlDays });
+    notice = `invite ${inv.code} created`;
+  } else if (action === 'remove-member') {
+    const uid = String(form.get('user_id') ?? '');
+    if (uid !== board.owner_id) {
+      await removeMember(db, slug, uid);
+      notice = 'member removed';
+    }
+  } else if (action === 'add-by-username') {
+    const username = String(form.get('username') ?? '').trim().toLowerCase();
+    const target = await findUserByUsername(db, username);
+    if (!target) notice = `no user named @${username}`;
+    else {
+      await addMember(db, slug, target.id, 'member');
+      notice = `added @${target.username} to the board`;
+    }
+  } else if (action === 'rename-board') {
+    const name = String(form.get('name') ?? '').trim();
+    const description = String(form.get('description') ?? '').trim() || null;
+    if (name.length >= 2 && name.length <= 60) {
+      await updateBoard(db, slug, { name, description });
+      board.name = name;
+      board.description = description;
+      notice = 'board details saved';
+    } else {
+      notice = 'name must be 2–60 characters';
+    }
+  } else if (action === 'delete-board') {
+    const res = await deleteBoard(db, slug);
+    if (res.ok) return Astro.redirect('/account/boards');
+    notice = res.reason ?? 'could not delete';
+  }
+}
+
+const members = await listMembers(db, slug);
+const invites = await listBoardInvites(db, slug);
+const origin = new URL(Astro.request.url).origin;
+function inviteUrl(code: string) { return `${origin}/b/${slug}/join?code=${encodeURIComponent(code)}`; }
+function fmt(ms: number | null) { return ms ? new Date(ms).toLocaleDateString() : '—'; }
+---
+<Base title={`manage ${board.name} · Pinboard`}>
+  <BackToFeed />
+  <NavMenu />
+  <main class="auth-shell">
+    <h1 class="auth-title">{board.name}</h1>
+    <p class="auth-sub">/b/{slug} · {board.kind} · owner {board.owner_id === user.id ? 'you' : board.owner_id}</p>
+    {notice && <p class="auth-msg" style="color:#b8e6b8">{notice}</p>}
+
+    <form class="auth-card" method="post">
+      <input type="hidden" name="action" value="rename-board" />
+      <p class="auth-sub" style="opacity:.85; margin: 0">board details</p>
+      <label class="auth-row">
+        <span>name</span>
+        <input type="text" name="name" required minlength="2" maxlength="60" value={board.name} />
+      </label>
+      <label class="auth-row">
+        <span>description</span>
+        <input type="text" name="description" maxlength="200" value={board.description ?? ''} placeholder="(optional)" />
+      </label>
+      <button type="submit" class="auth-btn">save board details</button>
+    </form>
+
+    <form class="auth-card" method="post" id="add-by-username-card">
+      <input type="hidden" name="action" value="add-by-username" />
+      <p class="auth-sub" style="opacity:.85; margin: 0">add a member by username</p>
+      <p class="auth-sub-msg" style="margin: 0">finds an existing Pinboard user and drops them straight onto the board — no email, no link to copy. only the platform admin (adams) can grant new platform invites.</p>
+      <label class="auth-row" style="position:relative">
+        <span>username</span>
+        <input type="text" name="username" id="usernameInput" autocomplete="off" required minlength="2" maxlength="24" pattern="[a-z0-9_]+" placeholder="start typing…" />
+        <div id="usernameSuggest" class="username-suggest" hidden></div>
+      </label>
+      <button type="submit" class="auth-btn">add to board</button>
+    </form>
+
+    <div class="auth-card">
+      <p class="auth-sub" style="opacity:.85">members</p>
+      <ul class="auth-list">
+        {members.map((m) => (
+          <li>
+            <div>
+              <strong>@{m.username}</strong>
+              {m.display_name && <span class="muted"> · {m.display_name}</span>}
+              <span class="muted"> · {m.role}</span>
+            </div>
+            {m.role !== 'owner' && (
+              <form method="post">
+                <input type="hidden" name="action" value="remove-member" />
+                <input type="hidden" name="user_id" value={m.user_id} />
+                <button type="submit" class="auth-btn">remove</button>
+              </form>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+
+    <form class="auth-card" method="post">
+      <input type="hidden" name="action" value="invite" />
+      <p class="auth-sub" style="opacity:.85; margin: 0">new invite</p>
+      <label class="auth-row">
+        <span>label <em class="muted">(your note)</em></span>
+        <input type="text" name="label" maxlength="60" placeholder="for jess · group of 5" />
+      </label>
+      <label class="auth-row">
+        <span>max uses</span>
+        <input type="number" name="max_uses" min="1" max="500" value="1" />
+      </label>
+      <label class="auth-row">
+        <span>expires in days <em class="muted">(0 = never)</em></span>
+        <input type="number" name="ttl_days" min="0" max="365" value="0" />
+      </label>
+      <button type="submit" class="auth-btn">create invite</button>
+    </form>
+
+    <div class="auth-card">
+      <p class="auth-sub" style="opacity:.85">outstanding invites</p>
+      <ul class="auth-list">
+        {invites.map((inv) => (
+          <li>
+            <div>
+              <div><code>{inv.code}</code> · {inv.used_count}/{inv.max_uses} used · created {fmt(inv.created_at)} · expires {fmt(inv.expires_at)}</div>
+              {inv.label && <div class="muted">{inv.label}</div>}
+              <div class="auth-link-row"><a href={inviteUrl(inv.code)}>{inviteUrl(inv.code)}</a></div>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+
+    <details class="auth-card danger">
+      <summary>danger zone</summary>
+      <p class="auth-sub-msg">deleting a board removes all member rows, board invites, and cross-pin references. Posts that lived on this board stay (they fall back to the orphan list). Cannot be undone.</p>
+      <form method="post" onsubmit="return confirm('really delete this board? this cannot be undone.')">
+        <input type="hidden" name="action" value="delete-board" />
+        <button type="submit" class="auth-btn danger-btn">delete this board</button>
+      </form>
+    </details>
+
+    <p class="auth-foot"><a href="/account/boards">← boards</a> · <a href={`/b/${slug}`}>view board</a></p>
+  </main>
+
+  <script is:inline>
+    const input = document.getElementById('usernameInput');
+    const sug = document.getElementById('usernameSuggest');
+    if (input && sug) {
+      let debounce;
+      input.addEventListener('input', () => {
+        clearTimeout(debounce);
+        const q = input.value.trim();
+        if (q.length < 2) { sug.hidden = true; sug.innerHTML = ''; return; }
+        debounce = setTimeout(async () => {
+          try {
+            const res = await fetch(`/api/users/search?q=${encodeURIComponent(q)}`);
+            if (!res.ok) return;
+            const matches = await res.json();
+            if (!matches.length) { sug.hidden = true; return; }
+            sug.innerHTML = matches.map((m) =>
+              `<button type="button" data-username="${m.username}">@${m.username}${m.display_name ? ' · ' + m.display_name : ''}</button>`
+            ).join('');
+            sug.hidden = false;
+          } catch {}
+        }, 120);
+      });
+      sug.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-username]');
+        if (!btn) return;
+        input.value = btn.getAttribute('data-username');
+        sug.hidden = true;
+      });
+      document.addEventListener('click', (e) => {
+        if (!sug.contains(e.target) && e.target !== input) sug.hidden = true;
+      });
+    }
+  </script>
+</Base>

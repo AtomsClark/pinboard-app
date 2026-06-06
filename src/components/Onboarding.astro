@@ -1,0 +1,321 @@
+---
+/**
+ * First-login tour modal. Renders 4 slides:
+ *   1. what pinboard is
+ *   2. upload a stamp (or keep the generated one)
+ *   3. how to navigate (feed · hamburger · members · personal board · RSVP)
+ *   4. magic-link sign in + add-to-home-screen
+ *
+ * Auto-opens when the user's `onboarded_at` is null OR when the URL has
+ * `?tour=1`. Dismiss POSTs /api/onboarding-done.
+ */
+import { stampUrlFor } from '../lib/stamp.ts';
+
+interface Props {
+  user: {
+    id: string;
+    username: string | null;
+    display_name: string | null;
+    avatar_url: string | null;
+    onboarded_at: number | null;
+  };
+  forceOpen?: boolean;
+}
+const { user, forceOpen = false } = Astro.props as Props;
+const shouldOpen = forceOpen || !user.onboarded_at;
+if (!shouldOpen) return null;
+const stamp = stampUrlFor(user);
+---
+<div class="onboarding-scrim" data-open="true">
+  <div class="onboarding-card" role="dialog" aria-label="welcome to pinboard">
+    <button type="button" class="onboarding-close" id="ob-close" aria-label="skip the welcome tour">×</button>
+    <div class="onboarding-stage" data-step="1">
+
+      <section class="onboarding-slide" data-step="1">
+        <div class="onboarding-tape">welcome</div>
+        <h2>pinboard.club</h2>
+        <p>
+          an invite-only corkboard for what's happening around SF.
+          a mix of cards pinned by other club members and events
+          our little army of bots scrapes off the web.
+        </p>
+        <p class="onboarding-sub">
+          scroll to see what's coming up. flip a card to RSVP, comment, or save it.
+        </p>
+      </section>
+
+      <section class="onboarding-slide" data-step="2">
+        <div class="onboarding-tape">your stamp</div>
+        <h2>leave your mark</h2>
+        <p>
+          every member gets a circle "stamp" that appears on the back of any card you RSVP to —
+          like signing a guestbook. you've got a generated one already; upload your own
+          if you'd rather (a photo, a doodle, anything square works).
+        </p>
+        <div class="onboarding-stamp-row">
+          <img class="onboarding-stamp-preview" id="ob-stamp-preview" src={stamp} alt="your current stamp" />
+          <div class="onboarding-stamp-actions">
+            <label class="onboarding-btn">
+              upload an image
+              <input type="file" id="ob-stamp-file" accept="image/jpeg,image/png,image/webp,image/gif" hidden />
+            </label>
+            <p class="onboarding-msg" id="ob-stamp-msg" hidden></p>
+            <p class="onboarding-fine">or keep the generated one. you can change it later from <code>@account</code>.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="onboarding-slide" data-step="3">
+        <div class="onboarding-tape">getting around</div>
+        <h2>finding your way</h2>
+        <ul class="onboarding-list">
+          <li><strong>the feed</strong> — today's events at the top, scroll for upcoming. flip a card for details, RSVP, save, comment.</li>
+          <li><strong>the menu (☰ top right)</strong> — jump to your boards, the back room (every event, including unpinned bot ingest), search, your account, and other members.</li>
+          <li><strong>members</strong> — see everyone else on the board and visit their personal pages.</li>
+          <li><strong>your personal board</strong> — every card you pin or RSVP to lands here automatically. it's at <code>/b/@{user.username ?? 'you'}</code>.</li>
+          <li><strong>+ post</strong> — drop your own card. paste any event URL to auto-fill the form, or build it from scratch.</li>
+        </ul>
+      </section>
+
+      <section class="onboarding-slide" data-step="4">
+        <div class="onboarding-tape">come back any time</div>
+        <h2>magic-link sign in + home screen</h2>
+        <p>
+          <strong>no passwords here.</strong> to sign in, you type your email and we send you a one-time link.
+          tap it on the same device and you're in for 60 days. losing the link is fine — request another any time.
+        </p>
+        <p class="onboarding-divider">— save it to your home screen —</p>
+        <p class="onboarding-fine">
+          <strong>on iPhone (safari):</strong> tap the share icon (square with an arrow), scroll down, <em>add to home screen</em>.
+        </p>
+        <p class="onboarding-fine">
+          <strong>on android (chrome):</strong> tap the three-dot menu, <em>add to home screen</em> or <em>install app</em>.
+        </p>
+        <p class="onboarding-fine">
+          launching from the icon opens pinboard in its own window — no browser chrome — and you stay signed in.
+        </p>
+      </section>
+
+    </div>
+
+    <div class="onboarding-nav">
+      <button type="button" class="onboarding-btn-ghost" id="ob-prev" disabled>‹ back</button>
+      <div class="onboarding-dots" id="ob-dots">
+        <span class="dot active" data-step="1"></span>
+        <span class="dot" data-step="2"></span>
+        <span class="dot" data-step="3"></span>
+        <span class="dot" data-step="4"></span>
+      </div>
+      <button type="button" class="onboarding-btn" id="ob-next">next ›</button>
+    </div>
+  </div>
+</div>
+
+<script is:inline>
+(function () {
+  const scrim = document.querySelector('.onboarding-scrim[data-open="true"]');
+  if (!scrim) return;
+  const stage = scrim.querySelector('.onboarding-stage');
+  const prev = scrim.querySelector('#ob-prev');
+  const next = scrim.querySelector('#ob-next');
+  const dots = scrim.querySelectorAll('#ob-dots .dot');
+  let step = 1;
+  const TOTAL = 4;
+
+  function render() {
+    stage.setAttribute('data-step', String(step));
+    dots.forEach((d) => d.classList.toggle('active', Number(d.getAttribute('data-step')) === step));
+    prev.disabled = step === 1;
+    next.textContent = step === TOTAL ? 'got it ✓' : 'next ›';
+  }
+
+  function dismiss() {
+    fetch('/api/onboarding-done', { method: 'POST' }).catch(() => {});
+    scrim.remove();
+  }
+  prev.addEventListener('click', () => { if (step > 1) { step--; render(); } });
+  next.addEventListener('click', () => {
+    if (step < TOTAL) { step++; render(); return; }
+    next.disabled = true;
+    dismiss();
+  });
+  const closeBtn = scrim.querySelector('#ob-close');
+  if (closeBtn) closeBtn.addEventListener('click', dismiss);
+
+  // Intentionally NOT adding html/body.scroll-lock here. The scrim is
+  // position:fixed; inset:0 with backdrop already, which covers the page —
+  // scroll under it doesn't matter. The old scroll-lock was a serious
+  // footgun: if the dismiss path fails (network error, JS exception, user
+  // navigates away mid-modal) the body keeps `touch-action: none` and the
+  // entire site becomes untappable system-wide.
+
+  // Slide 2 — stamp uploader. Mirrors /account.
+  const fileInput = scrim.querySelector('#ob-stamp-file');
+  const preview = scrim.querySelector('#ob-stamp-preview');
+  const msg = scrim.querySelector('#ob-stamp-msg');
+  if (fileInput && preview) {
+    fileInput.addEventListener('change', async () => {
+      const f = fileInput.files && fileInput.files[0];
+      if (!f) return;
+      msg.hidden = false;
+      msg.textContent = 'uploading…';
+      try {
+        const bitmap = await createImageBitmap(f);
+        const s = Math.min(bitmap.width, bitmap.height);
+        const sx = (bitmap.width - s) / 2;
+        const sy = (bitmap.height - s) / 2;
+        const canvas = document.createElement('canvas');
+        canvas.width = 256; canvas.height = 256;
+        canvas.getContext('2d').drawImage(bitmap, sx, sy, s, s, 0, 0, 256, 256);
+        const blob = await new Promise((res) => canvas.toBlob((b) => res(b), 'image/jpeg', 0.86));
+        const fd = new FormData();
+        fd.append('image', blob, 'stamp.jpg');
+        const up = await fetch('/api/upload-image', { method: 'POST', body: fd });
+        if (!up.ok) throw new Error(String(up.status));
+        const { url } = await up.json();
+        const save = await fetch('/api/me/avatar', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ avatar_url: url }),
+        });
+        if (!save.ok) throw new Error(String(save.status));
+        preview.src = url;
+        msg.textContent = 'stamp saved. you can change it any time from @account.';
+      } catch (err) {
+        msg.textContent = 'upload failed — try a smaller image.';
+      }
+    });
+  }
+})();
+</script>
+
+<style is:inline>
+  .onboarding-scrim {
+    position: fixed; inset: 0; z-index: 9999;
+    background: rgba(20, 14, 6, 0.78);
+    display: flex; align-items: center; justify-content: center;
+    padding: 1rem;
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+    backdrop-filter: blur(2px);
+    overscroll-behavior: contain;
+  }
+  .onboarding-card {
+    background: #fffaeb;
+    color: #1f150a;
+    max-width: 520px; width: 100%;
+    max-height: calc(100dvh - 2rem - env(safe-area-inset-bottom));
+    border-radius: 6px;
+    box-shadow: 0 16px 60px rgba(0,0,0,0.45), 0 0 0 1px rgba(0,0,0,0.12);
+    display: flex; flex-direction: column;
+    overflow: hidden;
+    font-family: Georgia, serif;
+    position: relative;
+  }
+  .onboarding-stage {
+    padding: 1.75rem 1.5rem 1rem;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .onboarding-slide { display: none; animation: ob-fade 0.18s ease; }
+  .onboarding-stage[data-step="1"] .onboarding-slide[data-step="1"],
+  .onboarding-stage[data-step="2"] .onboarding-slide[data-step="2"],
+  .onboarding-stage[data-step="3"] .onboarding-slide[data-step="3"],
+  .onboarding-stage[data-step="4"] .onboarding-slide[data-step="4"] { display: block; }
+  @keyframes ob-fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+  .onboarding-tape {
+    display: inline-block;
+    background: #f5d76e; color: #5a3a08;
+    font-family: 'Courier New', monospace; font-size: 0.7rem;
+    letter-spacing: 0.1em; text-transform: uppercase;
+    padding: 2px 10px;
+    transform: rotate(-1.5deg);
+    box-shadow: 1px 1px 0 rgba(0,0,0,0.1);
+    margin-bottom: 0.6rem;
+  }
+  .onboarding-card h2 {
+    font-family: 'Permanent Marker', cursive;
+    font-size: 1.6rem;
+    margin: 0 0 0.6rem;
+    color: #2a1a0a;
+    line-height: 1.1;
+  }
+  .onboarding-card p { margin: 0 0 0.7rem; line-height: 1.45; font-size: 0.96rem; }
+  .onboarding-sub { opacity: 0.75; font-style: italic; }
+  .onboarding-list { margin: 0; padding-left: 1.1rem; }
+  .onboarding-list li { margin-bottom: 0.5rem; font-size: 0.93rem; line-height: 1.4; }
+  .onboarding-list code, .onboarding-card code {
+    background: rgba(0,0,0,0.08); padding: 1px 4px; border-radius: 3px;
+    font-size: 0.85em;
+  }
+  .onboarding-divider { text-align: center; font-family: 'Courier New', monospace; opacity: 0.55; margin: 1rem 0 0.5rem; font-size: 0.85rem; }
+  .onboarding-fine { font-size: 0.88rem; opacity: 0.85; }
+  .onboarding-stamp-row {
+    display: flex; gap: 1rem; align-items: flex-start;
+    margin-top: 0.5rem; flex-wrap: wrap;
+  }
+  .onboarding-stamp-preview {
+    width: 96px; height: 96px; border-radius: 50%; object-fit: cover;
+    background: #f4ecd6;
+    box-shadow: 0 0 0 2px rgba(255,255,255,0.8) inset, 0 2px 4px rgba(0,0,0,0.2);
+    flex-shrink: 0;
+  }
+  .onboarding-stamp-actions {
+    flex: 1 1 200px; min-width: 180px;
+    display: flex; flex-direction: column; gap: 0.5rem; align-items: flex-start;
+  }
+  .onboarding-stamp-actions .onboarding-btn { display: inline-block; cursor: pointer; }
+  .onboarding-msg { font-size: 0.85rem; opacity: 0.85; margin: 0; }
+  .onboarding-stamp-actions .onboarding-fine { margin: 0; }
+
+  .onboarding-nav {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0.9rem 1.25rem;
+    border-top: 1px dashed rgba(0,0,0,0.15);
+    background: rgba(0,0,0,0.025);
+    flex: 0 0 auto;
+  }
+  .onboarding-dots { display: flex; gap: 6px; }
+  .onboarding-dots .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: rgba(0,0,0,0.18);
+    transition: background 0.15s ease, transform 0.15s ease;
+  }
+  .onboarding-dots .dot.active { background: #a45a52; transform: scale(1.25); }
+
+  .onboarding-btn, .onboarding-btn-ghost {
+    font-family: 'Courier New', monospace; font-size: 0.9rem;
+    padding: 0.6rem 1rem;
+    min-height: 44px;
+    border-radius: 3px; border: 1px solid transparent;
+    cursor: pointer;
+    background: #2a1a0a; color: #fffaeb;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: rgba(0,0,0,0.1);
+  }
+  .onboarding-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .onboarding-btn-ghost { background: transparent; color: #2a1a0a; border-color: rgba(0,0,0,0.25); }
+  .onboarding-btn-ghost:disabled { opacity: 0.3; cursor: not-allowed; }
+  .onboarding-btn:hover:not(:disabled) { filter: brightness(1.1); }
+  .onboarding-close {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: transparent;
+    border: none;
+    color: #2a1a0a;
+    font-size: 1.6rem;
+    line-height: 1;
+    cursor: pointer;
+    z-index: 2;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: rgba(0,0,0,0.1);
+    opacity: 0.55;
+  }
+  .onboarding-close:hover { opacity: 1; }
+  .onboarding-close > * { pointer-events: none; }
+</style>

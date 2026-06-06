@@ -1,0 +1,93 @@
+---
+import Base from '../../layouts/Base.astro';
+import BackToFeed from '../../components/BackToFeed.astro';
+import NavMenu from '../../components/NavMenu.astro';
+import { createInvite, listInvites, revokeInvite } from '../../lib/auth.ts';
+
+const user = Astro.locals.user;
+if (!user || user.role !== 'admin') return new Response('not found', { status: 404 });
+const db = Astro.locals.runtime?.env?.DB;
+
+let notice = '';
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const action = String(form.get('action') ?? '');
+  if (action === 'create') {
+    const kind = String(form.get('kind') ?? 'single') as 'single' | 'open';
+    const label = String(form.get('label') ?? '').trim() || null;
+    const maxUses = parseInt(String(form.get('max_uses') ?? '1'), 10) || 1;
+    const ttlDays = parseInt(String(form.get('ttl_days') ?? '0'), 10) || undefined;
+    const inv = await createInvite(db, { issuedBy: user.id, kind, label, maxUses, ttlDays });
+    notice = `created ${kind} invite: ${inv.code}`;
+  } else if (action === 'revoke') {
+    const code = String(form.get('code') ?? '');
+    await revokeInvite(db, code);
+    notice = `revoked ${code}`;
+  }
+}
+
+const invites = await listInvites(db);
+const origin = new URL(Astro.request.url).origin;
+function inviteUrl(code: string): string {
+  return `${origin}/login?invite=${encodeURIComponent(code)}`;
+}
+function fmtTime(ms: number | null): string {
+  return ms ? new Date(ms).toLocaleDateString() : '—';
+}
+---
+<Base title="invites · pinboard">
+  <BackToFeed />
+  <NavMenu />
+  <main class="auth-shell">
+    <h1 class="auth-title">invites</h1>
+    <p class="auth-sub">single-use codes or open-link tokens</p>
+    {notice && <p class="auth-msg" style="color:#b8e6b8">{notice}</p>}
+
+    <form class="auth-card" method="post">
+      <input type="hidden" name="action" value="create" />
+      <label class="auth-row">
+        <span>kind</span>
+        <select name="kind">
+          <option value="single">single — one person, one use</option>
+          <option value="open">open — link anyone can click (up to max_uses)</option>
+        </select>
+      </label>
+      <label class="auth-row">
+        <span>label <em class="muted">(your note)</em></span>
+        <input type="text" name="label" placeholder="for jess · april thread" maxlength="60" />
+      </label>
+      <label class="auth-row">
+        <span>max uses <em class="muted">(open-link only; ignored for single)</em></span>
+        <input type="number" name="max_uses" min="1" max="500" value="50" />
+      </label>
+      <label class="auth-row">
+        <span>expires in days <em class="muted">(0 = never)</em></span>
+        <input type="number" name="ttl_days" min="0" max="365" value="0" />
+      </label>
+      <button type="submit" class="auth-btn">create invite</button>
+    </form>
+
+    <ul class="auth-list">
+      {invites.map((inv) => (
+        <li>
+          <div>
+            <div><code>{inv.code}</code> <span class="muted">· {inv.kind}</span></div>
+            <div class="muted">{inv.label ?? 'no label'} · {inv.used_count}/{inv.max_uses} used · created {fmtTime(inv.created_at)} · expires {fmtTime(inv.expires_at)}</div>
+            <div class="auth-link-row">
+              <a href={inviteUrl(inv.code)}>{inviteUrl(inv.code)}</a>
+            </div>
+          </div>
+          {inv.used_count < inv.max_uses && (
+            <form method="post">
+              <input type="hidden" name="action" value="revoke" />
+              <input type="hidden" name="code" value={inv.code} />
+              <button type="submit" class="auth-btn">revoke</button>
+            </form>
+          )}
+        </li>
+      ))}
+    </ul>
+
+    <p class="auth-foot"><a href="/account">← account</a> · <a href="/">wall</a></p>
+  </main>
+</Base>

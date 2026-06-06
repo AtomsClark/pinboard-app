@@ -1,0 +1,93 @@
+---
+import Base from '../../layouts/Base.astro';
+import BackToFeed from '../../components/BackToFeed.astro';
+import NavMenu from '../../components/NavMenu.astro';
+
+const user = Astro.locals.user;
+if (!user) return Astro.redirect('/login?next=/admin');
+if (user.role !== 'admin') return new Response('not found', { status: 404 });
+const db = Astro.locals.runtime?.env?.DB;
+
+const userCount = await db.prepare('SELECT COUNT(*) AS n FROM users WHERE username IS NOT NULL').first<{ n: number }>();
+const inviteOpen = await db.prepare('SELECT COUNT(*) AS n FROM invites WHERE used_count < max_uses').first<{ n: number }>();
+const postCount = await db.prepare("SELECT COUNT(*) AS n FROM posts WHERE hidden_at IS NULL AND source = 'manual'").first<{ n: number }>();
+const botCount = await db.prepare("SELECT COUNT(*) AS n FROM posts WHERE hidden_at IS NULL AND source LIKE 'bot:%'").first<{ n: number }>();
+---
+<Base title="admin · pinboard">
+  <BackToFeed />
+  <NavMenu />
+  <main class="auth-shell">
+    <h1 class="auth-title">admin</h1>
+    <p class="auth-sub">tools for running the club. only visible to admins.</p>
+
+    <div class="admin-grid">
+      <a class="admin-card" href="/admin/users">
+        <div class="admin-card-num">{userCount?.n ?? 0}</div>
+        <div class="admin-card-label">members</div>
+        <div class="admin-card-sub">view, promote, demote</div>
+      </a>
+      <a class="admin-card" href="/admin/invite">
+        <div class="admin-card-num">{inviteOpen?.n ?? 0}</div>
+        <div class="admin-card-label">open invites</div>
+        <div class="admin-card-sub">create, revoke, copy link</div>
+      </a>
+      <div class="admin-card admin-card-static">
+        <div class="admin-card-num">{postCount?.n ?? 0}</div>
+        <div class="admin-card-label">manual posts</div>
+        <div class="admin-card-sub">cards posted by club members</div>
+      </div>
+      <div class="admin-card admin-card-static">
+        <div class="admin-card-num">{botCount?.n ?? 0}</div>
+        <div class="admin-card-label">bot posts</div>
+        <div class="admin-card-sub">events the cron ingested</div>
+      </div>
+    </div>
+
+    <p class="auth-foot">
+      <a href="/account">‹ back to account</a>
+    </p>
+    <form method="post" action="/admin/backfill-boards" class="auth-foot">
+      <button type="submit" class="dymo mode" title="create missing personal boards">backfill personal boards</button>
+    </form>
+  </main>
+</Base>
+<style is:inline>
+  .admin-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 0.75rem;
+    margin: 1rem 0;
+  }
+  .admin-card {
+    display: block;
+    background: #fffbe6;
+    border: 1px solid rgba(0,0,0,0.1);
+    border-radius: 4px;
+    padding: 1rem;
+    text-decoration: none;
+    color: #2a1a0a;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+    transition: transform 0.1s ease, box-shadow 0.1s ease;
+  }
+  a.admin-card:hover { transform: translateY(-1px); box-shadow: 0 2px 8px rgba(0,0,0,0.12); }
+  .admin-card-static { cursor: default; }
+  .admin-card-num {
+    font-family: 'Permanent Marker', cursive;
+    font-size: 1.8rem;
+    line-height: 1;
+    color: #2a1a0a;
+  }
+  .admin-card-label {
+    font-family: 'Courier New', monospace;
+    font-size: 0.95rem;
+    font-weight: 700;
+    margin-top: 0.5rem;
+    text-transform: lowercase;
+    color: #2a1a0a;
+  }
+  .admin-card-sub {
+    font-size: 0.8rem;
+    margin-top: 0.25rem;
+    color: rgba(42, 26, 10, 0.7);
+  }
+</style>

@@ -1,0 +1,22 @@
+---
+/**
+ * Shared hamburger menu for pages that don't go through Board.astro. The
+ * profile stamp (avatar + popover) sits to its left and owns the per-user
+ * links (my board / boards / account / sign out).
+ */
+import ProfileStamp from './ProfileStamp.astro';
+const user = Astro.locals.user ?? null;
+---
+<ProfileStamp user={user} />
+<div class="nav-menu" data-open="false">
+  <button type="button" class="nav-toggle" title="menu" aria-label="menu" aria-expanded="false">
+    <span class="hamburger" aria-hidden="true"></span>
+  </button>
+  <div class="nav-panel">
+    <a class="dymo mode" href="/" title="back to what's happening on the wall">‹ what's happening</a>
+    {user && <a class="dymo mode" href="/post" title="compose your own card">+ post</a>}
+    {user && <a class="dymo mode" href="/members" title="who else is on the board">members</a>}
+    {!user && <a class="dymo mode" href="/login" title="sign in">sign in</a>}
+    <a class="dymo mode" href="/faq" title="frequently asked questions">FAQ ?</a>
+  </div>
+</div>

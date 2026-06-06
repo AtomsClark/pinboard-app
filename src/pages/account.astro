@@ -1,0 +1,229 @@
+---
+import Base from '../layouts/Base.astro';
+import BackToFeed from '../components/BackToFeed.astro';
+import NavMenu from '../components/NavMenu.astro';
+import {
+  listSessions, regenerateIcsToken, destroyAllSessions, readSessionCookie,
+  setUsername, findUserByUsername, setAvatarUrl, clearOnboarded,
+} from '../lib/auth.ts';
+import { stampUrlFor } from '../lib/stamp.ts';
+import { ensurePersonalBoard } from '../lib/boards.ts';
+
+const user = Astro.locals.user;
+if (!user) return Astro.redirect('/login');
+const db = Astro.locals.runtime?.env?.DB;
+
+let notice = '';
+let error = '';
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const action = String(form.get('action') ?? '');
+  if (action === 'regen-ics') {
+    await regenerateIcsToken(db, user.id);
+    notice = 'calendar token regenerated. update your calendar subscription.';
+  } else if (action === 'signout-all') {
+    await destroyAllSessions(db, user.id);
+    return Astro.redirect('/login');
+  } else if (action === 'avatar') {
+    const url = String(form.get('avatar_url') ?? '').trim();
+    await setAvatarUrl(db, user.id, url || null);
+    notice = url ? 'stamp updated.' : 'stamp reset to generated default.';
+  } else if (action === 'replay-tour') {
+    await clearOnboarded(db, user.id);
+    return Astro.redirect('/?tour=1');
+  } else if (action === 'profile') {
+    const username = String(form.get('username') ?? '').trim().toLowerCase();
+    const displayName = String(form.get('display_name') ?? '').trim() || null;
+    if (!/^[a-z0-9_]{2,24}$/.test(username)) {
+      error = 'username must be 2–24 chars, lowercase letters/numbers/underscore.';
+    } else {
+      const clash = await findUserByUsername(db, username);
+      if (clash && clash.id !== user.id) {
+        error = 'that username is taken.';
+      } else {
+        await setUsername(db, user.id, username, displayName);
+        // Personal board, slug = username — created at profile time, not on
+        // first visit. Idempotent (no-op if it already exists).
+        await ensurePersonalBoard(db, { id: user.id, username });
+        notice = 'profile saved.';
+      }
+    }
+  }
+}
+
+const fresh = await db.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first<typeof user>();
+const sessions = await listSessions(db, user.id);
+const currentSid = readSessionCookie(Astro);
+const origin = new URL(Astro.request.url).origin;
+const icsUrl = `${origin}/calendars/u/${fresh!.ics_token}.ics`;
+
+function fmtTime(ms: number): string {
+  return new Date(ms).toLocaleString();
+}
+function shortUA(ua: string | null): string {
+  if (!ua) return 'unknown';
+  return ua.slice(0, 64);
+}
+---
+<Base title="account · pinboard">
+  <BackToFeed />
+  <NavMenu />
+  <main class="auth-shell">
+    <h1 class="auth-title">account</h1>
+    <p class="auth-sub">signed in as <code>{fresh!.email}</code> · role <code>{fresh!.role}</code></p>
+    {notice && <p class="auth-msg" style="color:#b8e6b8">{notice}</p>}
+    {error && <p class="auth-error">{error}</p>}
+
+    <form class="auth-card" method="post">
+      <input type="hidden" name="action" value="profile" />
+      <label class="auth-row">
+        <span>username</span>
+        <input type="text" name="username" required minlength="2" maxlength="24" pattern="[a-z0-9_]+" value={fresh!.username ?? ''} />
+      </label>
+      <label class="auth-row">
+        <span>display name</span>
+        <input type="text" name="display_name" maxlength="60" value={fresh!.display_name ?? ''} />
+      </label>
+      <button type="submit" class="auth-btn">save profile</button>
+    </form>
+
+    <form class="auth-card" method="post" id="stamp-form">
+      <input type="hidden" name="action" value="avatar" />
+      <input type="hidden" name="avatar_url" id="avatar-url-field" value={fresh!.avatar_url ?? ''} />
+      <p class="auth-sub" style="opacity:.85">your stamp</p>
+      <p class="auth-sub-msg">
+        the circle that appears on the back of every card you rsvp to. upload your own,
+        or let the generated one ride.
+      </p>
+      <div class="stamp-edit">
+        <img class="stamp-preview" id="stamp-preview" src={stampUrlFor(fresh!)} alt="your stamp" />
+        <div class="stamp-edit-actions">
+          <label class="auth-btn stamp-upload-btn">
+            upload a stamp
+            <input type="file" id="stamp-file" accept="image/jpeg,image/png,image/webp,image/gif" hidden />
+          </label>
+          <button type="submit" class="auth-btn" id="stamp-save">save stamp</button>
+          <button type="submit" class="auth-btn" name="action" value="avatar" formnovalidate
+                  data-reset="1" id="stamp-reset"
+                  disabled={!fresh!.avatar_url}>reset to generated</button>
+        </div>
+        <p class="stamp-msg" id="stamp-msg" hidden></p>
+      </div>
+    </form>
+
+    <div class="auth-card">
+      <p class="auth-sub" style="opacity:.85">your private calendar feed</p>
+      <p class="auth-sub-msg">
+        subscribe in iCal/Google. only you have this URL. regenerate to revoke.
+      </p>
+      <code class="auth-stub-link">{icsUrl}</code>
+      <form method="post">
+        <input type="hidden" name="action" value="regen-ics" />
+        <button type="submit" class="auth-btn">regenerate calendar token</button>
+      </form>
+    </div>
+
+    <div class="auth-card">
+      <p class="auth-sub" style="opacity:.85">invite a friend</p>
+      <p class="auth-sub-msg">bring someone onto the board — every member gets 5 invites.</p>
+      <a class="auth-btn" href="/invite">manage invites ›</a>
+    </div>
+
+    <div class="auth-card">
+      <p class="auth-sub" style="opacity:.85">active sessions</p>
+      <ul class="auth-list">
+        {sessions.map((s) => (
+          <li>
+            <span>{shortUA(s.user_agent)}{s.id === currentSid ? ' · this device' : ''}</span>
+            <span class="muted">last seen {fmtTime(s.last_seen_at)}</span>
+          </li>
+        ))}
+      </ul>
+      <form method="post">
+        <input type="hidden" name="action" value="signout-all" />
+        <button type="submit" class="auth-btn">sign out everywhere</button>
+      </form>
+    </div>
+
+    {fresh!.role === 'admin' && (
+      <div class="auth-card admin-entry">
+        <p class="auth-sub" style="opacity:.85">admin</p>
+        <p class="auth-sub-msg">
+          tools for running the club — members, invites, post moderation. only visible to you.
+        </p>
+        <a class="auth-btn" href="/admin">open admin tools ›</a>
+      </div>
+    )}
+
+    <p class="auth-foot">
+      <a href="/">‹ what's happening</a>
+      &nbsp;·&nbsp;
+      <a href="/faq">faq</a>
+      &nbsp;·&nbsp;
+      <a href="/logout">sign out</a>
+      &nbsp;·&nbsp;<a href="/account/boards">boards</a>
+      &nbsp;·&nbsp;<a href="/classic" title="the old month-at-a-time curated layout (deprecated)">classic board</a>
+    </p>
+    <form method="post" style="margin-top:1rem">
+      <input type="hidden" name="action" value="replay-tour" />
+      <button type="submit" class="auth-btn auth-btn-ghost">replay welcome tour</button>
+    </form>
+  </main>
+  <script is:inline>
+    (function () {
+      const file = document.getElementById('stamp-file');
+      const preview = document.getElementById('stamp-preview');
+      const urlField = document.getElementById('avatar-url-field');
+      const msg = document.getElementById('stamp-msg');
+      const reset = document.getElementById('stamp-reset');
+      const form = document.getElementById('stamp-form');
+      if (!file || !preview || !urlField || !form) return;
+
+      reset?.addEventListener('click', () => {
+        urlField.value = '';
+      });
+
+      file.addEventListener('change', async () => {
+        const f = file.files && file.files[0];
+        if (!f) return;
+        msg.hidden = false;
+        msg.textContent = 'cropping & uploading…';
+        try {
+          const blob = await squareCrop(f, 256);
+          const fd = new FormData();
+          fd.append('image', blob, 'stamp.jpg');
+          const res = await fetch('/api/upload-image', { method: 'POST', body: fd });
+          if (!res.ok) throw new Error('upload failed: ' + res.status);
+          const { url } = await res.json();
+          urlField.value = url;
+          preview.src = url;
+          msg.textContent = 'looking good. save to apply.';
+          reset.disabled = false;
+        } catch (err) {
+          msg.textContent = 'upload failed — try a smaller image.';
+        }
+      });
+
+      async function squareCrop(file, size) {
+        const bitmap = await createImageBitmap(file);
+        const s = Math.min(bitmap.width, bitmap.height);
+        const sx = (bitmap.width - s) / 2;
+        const sy = (bitmap.height - s) / 2;
+        const canvas = document.createElement('canvas');
+        canvas.width = size; canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(bitmap, sx, sy, s, s, 0, 0, size, size);
+        return await new Promise((res) => canvas.toBlob((b) => res(b), 'image/jpeg', 0.86));
+      }
+    })();
+  </script>
+  <style is:inline>
+    .stamp-edit { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+    .stamp-preview { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; background:#f4ecd6; box-shadow: 0 0 0 3px rgba(0,0,0,0.06); }
+    .stamp-edit-actions { display: flex; flex-direction: column; gap: 0.5rem; }
+    .stamp-upload-btn { cursor: pointer; text-align: center; }
+    .auth-btn-ghost { background: transparent; border: 1px solid currentColor; opacity: 0.7; }
+    .stamp-msg { font-size: 0.85rem; opacity: 0.8; margin: 0; }
+  </style>
+</Base>

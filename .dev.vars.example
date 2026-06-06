@@ -1,0 +1,22 @@
+# Local secrets for `wrangler dev` / `astro dev`. Copy to `.dev.vars` and fill in.
+# `.dev.vars` is gitignored. In production these are set as Cloudflare Worker
+# secrets instead (`npx wrangler secret put NAME`), NOT in wrangler.jsonc.
+
+# Protects POST /api/ingest. The 2-hourly cron in worker.js sends this header to
+# trigger bot ingestion. Use any long random string (e.g. `openssl rand -hex 32`).
+INGEST_SECRET=
+
+# Resend API key for magic-link sign-in email (https://resend.com).
+# OPTIONAL locally: if unset, the worker runs in "stub mode" and prints the
+# magic link to the console + the /login?sent=1 page so you can sign in without
+# email. Production must set this (never run stub mode in prod).
+RESEND_API_KEY=
+
+# From-address for magic-link email, e.g.  pinboard <noreply@yourdomain.com>
+# Must be on a domain you've verified in Resend.
+MAIL_FROM=
+
+# OPTIONAL. Free Client ID from https://seatgeek.com/account/develop. When set,
+# the SeatGeek bot source auto-enables (concerts, sports, theater). Leave blank
+# to disable that source.
+SEATGEEK_CLIENT_ID=

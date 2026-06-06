@@ -1,0 +1,34 @@
+---
+import { stampUrlFor } from '../lib/stamp.ts';
+import type { Board } from '../lib/boards.ts';
+interface Props {
+  user: { username: string | null; display_name: string | null; avatar_url: string | null } | null;
+  boards?: Board[];
+}
+const { user, boards } = Astro.props;
+const extraBoards = (boards ?? []).filter((b) => b.slug !== 'public');
+---
+{user && (
+  <div class="nav-menu profile-stamp" data-open="false">
+    <button type="button" class="nav-toggle stamp-toggle" title="you" aria-label="profile" aria-expanded="false">
+      <img class="stamp-img" src={stampUrlFor(user)} alt="" width="44" height="44" />
+    </button>
+    <div class="nav-panel">
+      <a class="dymo mode" href={`/b/${user.username}`} title="your board">my board</a>
+      {extraBoards.length ? (
+        <details class="board-switcher">
+          <summary class="dymo mode" title="switch boards">boards ▾</summary>
+          <div class="dropdown-menu">
+            {extraBoards.map((b) => (<a class="dymo filter" href={`/b/${b.slug}`}>{b.name}</a>))}
+            <a class="dymo filter" href="/account/boards">manage…</a>
+          </div>
+        </details>
+      ) : (
+        <a class="dymo mode" href="/account/boards" title="your boards">boards ▾</a>
+      )}
+      <a class="dymo mode" href="/invite" title="invite a friend">invite</a>
+      <a class="dymo mode" href="/account" title="account">@{user.username ?? 'me'}</a>
+      <a class="dymo mode" href="/logout" title="sign out">sign out</a>
+    </div>
+  </div>
+)}

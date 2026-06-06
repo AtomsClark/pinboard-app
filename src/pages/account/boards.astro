@@ -1,0 +1,69 @@
+---
+import Base from '../../layouts/Base.astro';
+import { listBoardsForUser, createBoard, isValidSlug } from '../../lib/boards.ts';
+
+const user = Astro.locals.user;
+if (!user) return Astro.redirect('/login');
+const db = Astro.locals.runtime?.env?.DB;
+
+let error = '';
+let notice = '';
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const slug = String(form.get('slug') ?? '').trim().toLowerCase();
+  const name = String(form.get('name') ?? '').trim();
+  const description = String(form.get('description') ?? '').trim() || undefined;
+  if (!slug || !name) {
+    error = 'name and slug are required.';
+  } else if (!isValidSlug(slug)) {
+    error = 'invalid slug — use lowercase letters/numbers/dash/underscore, 2–31 chars.';
+  } else {
+    const res = await createBoard(db, { slug, name, description, kind: 'group', ownerId: user.id });
+    if ('error' in res) error = res.error;
+    else notice = `created /b/${res.slug}`;
+  }
+}
+
+const boards = await listBoardsForUser(db, user.id);
+---
+<Base title="boards · pinboard">
+  <main class="auth-shell">
+    <h1 class="auth-title">boards</h1>
+    <p class="auth-sub">where you're a member or owner</p>
+    {notice && <p class="auth-msg" style="color:#b8e6b8">{notice}</p>}
+    {error && <p class="auth-error">{error}</p>}
+
+    <ul class="auth-list">
+      {boards.map((b) => (
+        <li>
+          <div>
+            <div><a href={`/b/${b.slug}`}><strong>{b.name}</strong></a> <span class="muted">/b/{b.slug} · {b.kind}</span></div>
+            {b.description && <div class="muted">{b.description}</div>}
+          </div>
+          {b.owner_id === user.id && b.slug !== 'public' && (
+            <a class="auth-btn" href={`/account/boards/${b.slug}`}>manage</a>
+          )}
+        </li>
+      ))}
+    </ul>
+
+    <form class="auth-card" method="post">
+      <p class="auth-sub" style="opacity:.85; margin: 0">create a new group board</p>
+      <label class="auth-row">
+        <span>name</span>
+        <input type="text" name="name" required maxlength="60" placeholder="mission rollerskaters" />
+      </label>
+      <label class="auth-row">
+        <span>slug <em class="muted">(url path: /b/&lt;slug&gt;)</em></span>
+        <input type="text" name="slug" required maxlength="31" pattern="[a-z0-9][a-z0-9_-]+" placeholder="mission-rollers" />
+      </label>
+      <label class="auth-row">
+        <span>description <em class="muted">(optional)</em></span>
+        <input type="text" name="description" maxlength="120" />
+      </label>
+      <button type="submit" class="auth-btn">create board</button>
+    </form>
+
+    <p class="auth-foot"><a href="/account">← account</a> · <a href="/">wall</a></p>
+  </main>
+</Base>

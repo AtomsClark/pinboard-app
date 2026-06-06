@@ -1,0 +1,173 @@
+---
+interface Props {
+  title?: string;
+  ogTitle?: string;
+  ogDescription?: string;
+  ogImage?: string;
+}
+// Importing global.css through the Astro pipeline produces a fingerprinted
+// asset URL (/_astro/global.<hash>.css) so iOS PWA shells can't serve stale
+// CSS after a deploy — the URL itself changes whenever the file does. The
+// previous /public/global.css served at a stable URL and PWAs cached it
+// aggressively, hiding fresh fixes for users who'd saved to homescreen.
+import '../styles/global.css';
+const { title = 'Pinboard', ogTitle, ogDescription, ogImage } = Astro.props;
+const origin = new URL(Astro.request.url).origin;
+const absOgImage = ogImage ? (ogImage.startsWith('http') ? ogImage : `${origin}${ogImage}`) : null;
+const pageUrl = `${origin}${Astro.url.pathname}${Astro.url.search}`;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#c9a674" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="pinboard" />
+    <title>{title}</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Permanent+Marker&display=swap" />
+    {ogTitle && <meta property="og:title" content={ogTitle} />}
+    {ogDescription && <meta property="og:description" content={ogDescription} />}
+    {absOgImage && <meta property="og:image" content={absOgImage} />}
+    {ogTitle && <meta property="og:url" content={pageUrl} />}
+    {ogTitle && <meta property="og:type" content="website" />}
+    {ogTitle && <meta property="og:site_name" content="Pinboard" />}
+    {absOgImage && <meta name="twitter:card" content="summary_large_image" />}
+    {ogTitle && <meta name="twitter:title" content={ogTitle} />}
+    {ogDescription && <meta name="twitter:description" content={ogDescription} />}
+    {absOgImage && <meta name="twitter:image" content={absOgImage} />}
+  </head>
+  <body>
+    <div id="page-loading-bar" aria-hidden="true"></div>
+    <slot />
+    <script is:inline>
+      // Page-load safety net: if .scroll-lock leaked from a prior overlay or
+      // onboarding modal session (e.g. dismiss path errored, user navigated
+      // away mid-modal, network failed during dismiss), the body keeps
+      // `touch-action: none` and the WHOLE PAGE becomes untappable. Clear it
+      // on every fresh load when nothing is currently locking the page.
+      (() => {
+        if (document.querySelector('.overlay.open, .chooser.open, .onboarding-scrim')) return;
+        document.documentElement.classList.remove('scroll-lock');
+        document.body.classList.remove('scroll-lock');
+      })();
+    </script>
+    <script is:inline>
+      // ---------- hamburger nav-menu toggle (every page) ----------
+      // One listener wires up every .nav-menu on the page (Board's rich menu +
+      // any standalone <NavMenu /> instances on /account, /faq, /admin, etc).
+      // Replaces a previously per-page <details> implementation that iOS
+      // Safari handled inconsistently.
+      (() => {
+        // Lazy delegated listener — survives any timing weirdness around when
+        // `.nav-menu` shows up in the DOM, and doesn't depend on a per-button
+        // listener attaching at parse time. Any click anywhere on the page is
+        // checked against the toggle selector; if it matches, we flip the
+        // menu's open state. Simpler = more reliable across browsers.
+        document.addEventListener('click', (e) => {
+          const btn = e.target.closest?.('.nav-toggle');
+          if (btn) {
+            const menu = btn.closest('.nav-menu');
+            if (!menu) return;
+            e.stopPropagation();
+            const open = menu.getAttribute('data-open') === 'true';
+            menu.setAttribute('data-open', open ? 'false' : 'true');
+            btn.setAttribute('aria-expanded', open ? 'false' : 'true');
+            // Only one popover open at a time (hamburger vs profile stamp).
+            if (!open) {
+              document.querySelectorAll('.nav-menu[data-open="true"]').forEach((m) => {
+                if (m === menu) return;
+                m.setAttribute('data-open', 'false');
+                m.querySelector('.nav-toggle')?.setAttribute('aria-expanded', 'false');
+              });
+            }
+            // Defensive: if scroll-lock leaked from an aborted overlay close,
+            // clear it now so future taps aren't suppressed by the
+            // body-wide `touch-action: none`.
+            if (!document.querySelector('.overlay.open, .chooser.open, .onboarding-scrim')) {
+              document.documentElement.classList.remove('scroll-lock');
+              document.body.classList.remove('scroll-lock');
+            }
+            return;
+          }
+          // Click outside any open menu → close them all.
+          document.querySelectorAll('.nav-menu[data-open="true"]').forEach((menu) => {
+            if (menu.contains(e.target)) return;
+            menu.setAttribute('data-open', 'false');
+            menu.querySelector('.nav-toggle')?.setAttribute('aria-expanded', 'false');
+          });
+        });
+      })();
+
+      // ---------- top progress bar ----------
+      // Pages are SSR-only and the back room / past view in particular ships a
+      // big HTML payload, so navigation can feel like nothing's happening for
+      // a couple seconds. A red bar that animates immediately on link-click
+      // gives instant feedback. Resets via pageshow + the bfcache restore so
+      // it doesn't stick around after a back-button.
+      (() => {
+        const bar = document.getElementById('page-loading-bar');
+        if (!bar) return;
+        function start() { bar.classList.remove('done'); bar.classList.add('active'); }
+        function reset() { bar.classList.remove('active'); bar.classList.add('done'); }
+        document.addEventListener('click', (e) => {
+          const a = e.target.closest('a[href]');
+          if (!a) return;
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          if (a.target === '_blank' || a.hasAttribute('download')) return;
+          const href = a.getAttribute('href') || '';
+          if (!href || href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('tel:') || href.startsWith('javascript:')) return;
+          // Same-page anchor jump? Skip.
+          try {
+            const u = new URL(a.href, window.location.href);
+            if (u.origin !== window.location.origin) return;
+            if (u.pathname === window.location.pathname && u.search === window.location.search) return;
+          } catch { return; }
+          start();
+        });
+        window.addEventListener('pageshow', reset);
+        window.addEventListener('pagehide', start);
+      })();
+
+      // ---------- prefetch on hover ----------
+      // Eagerly fetch likely-next pages so by the time the user actually
+      // clicks, the HTML is already in the browser cache. Small enough budget
+      // (one prefetch per unique href, debounced 200ms) that we don't burn
+      // mobile data on unintended hovers.
+      (() => {
+        const seen = new Set();
+        function prefetch(href) {
+          if (seen.has(href)) return;
+          seen.add(href);
+          const link = document.createElement('link');
+          link.rel = 'prefetch';
+          link.href = href;
+          link.as = 'document';
+          document.head.appendChild(link);
+        }
+        function consider(e) {
+          const a = e.target.closest('a[href]');
+          if (!a) return;
+          if (a.hasAttribute('data-no-prefetch')) return;
+          if (a.target === '_blank' || a.hasAttribute('download')) return;
+          let u;
+          try { u = new URL(a.href, window.location.href); } catch { return; }
+          if (u.origin !== window.location.origin) return;
+          if (u.pathname === window.location.pathname && u.search === window.location.search) return;
+          prefetch(u.pathname + u.search);
+        }
+        document.addEventListener('mouseover', consider, { passive: true });
+        // Mobile: prefetch on touchstart (no hover state) so the page often
+        // arrives before the user lifts their finger.
+        document.addEventListener('touchstart', consider, { passive: true });
+      })();
+    </script>
+  </body>
+</html>

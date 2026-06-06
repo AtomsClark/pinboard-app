@@ -1,0 +1,72 @@
+---
+/**
+ * /p/<id> — shareable single card.
+ *
+ * Anonymous + featured: static public preview (card + details + read-only
+ * reactions) with OG tags. Anonymous + back-room: redirect to login. Members:
+ * full experience (reactions, RSVP, comments) wired by post-social.ts.
+ */
+import Base from '../../layouts/Base.astro';
+import Flyer from '../../components/Flyer.astro';
+import NavMenu from '../../components/NavMenu.astro';
+import BackToFeed from '../../components/BackToFeed.astro';
+import { getPostById } from '../../lib/feed.ts';
+import { shareView, shareOgDescription } from '../../lib/share.ts';
+import { reactionCounts } from '../../lib/social.ts';
+
+const id = Astro.params.id!;
+const post = await getPostById(Astro.locals, id);
+const sessionUser = Astro.locals.user;
+const view = shareView(post, !!sessionUser);
+
+if (view.kind === 'notfound') {
+  return new Response('not found', { status: 404 });
+}
+if (view.kind === 'login') {
+  return Astro.redirect(`/login?next=${encodeURIComponent(`/p/${id}`)}`);
+}
+
+// post is guaranteed non-null past the notfound/login early returns.
+const p = post!;
+const db = Astro.locals.runtime?.env?.DB;
+const tallies = db ? (await reactionCounts(db, [p.id])).get(p.id) ?? [] : [];
+
+const isMember = view.kind === 'member';
+---
+<Base title={`Pinboard · ${p.title}`} ogTitle={p.title} ogDescription={shareOgDescription(p)} ogImage={p.image ?? undefined}>
+  <BackToFeed />
+  <NavMenu />
+  <main class="share-page">
+    <div class="share-card flyer-cell">
+      <Flyer post={p} rotation={0} reactions={tallies} />
+    </div>
+
+    <section class="share-details" data-post-id={p.id} data-member={isMember ? '1' : '0'}>
+      {p.date && <div class="share-row"><span class="label">when</span><span>{p.date}</span></div>}
+      {p.where && <div class="share-row"><span class="label">where</span><span>{p.where}</span></div>}
+      {p.body && <p class="share-body">{p.body}</p>}
+      {p.url && <a class="back-btn" href={p.url} target="_blank" rel="noopener">view original ↗</a>}
+      {p.tags && p.tags.length > 0 && (
+        <div class="back-tags">
+          {p.tags.map((t) => <a class="tag-chip" href={`/t/${encodeURIComponent(t)}`}>#{t}</a>)}
+        </div>
+      )}
+
+      <div class="share-reactions" data-post-id={p.id}></div>
+
+      {isMember ? (
+        <div class="share-social" data-post-id={p.id} data-user-id={sessionUser?.id ?? ''}></div>
+      ) : (
+        <p class="share-cta"><a class="back-btn" href={`/login?next=${encodeURIComponent(`/p/${id}`)}`}>log in to RSVP, react & comment ↗</a></p>
+      )}
+    </section>
+  </main>
+
+  <script define:vars={{ isMember }}>
+    window.__SHARE_IS_MEMBER__ = isMember;
+  </script>
+  <script>
+    import { initSharePage } from '../../scripts/post-social.ts';
+    initSharePage();
+  </script>
+</Base>

@@ -1,0 +1,13 @@
+---
+interface Props { kind: 'missing' | 'forbidden'; }
+const { kind } = Astro.props;
+const title = kind === 'forbidden' ? 'private board' : 'nothing pinned here';
+const sub = kind === 'forbidden'
+  ? "you're not a member of this board."
+  : "there's no board at this address (yet).";
+---
+<main class="auth-shell">
+  <h1 class="auth-title">{title}</h1>
+  <p class="auth-sub">{sub}</p>
+  <p class="auth-foot"><a href="/">‹ what's happening</a></p>
+</main>

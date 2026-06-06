@@ -1,0 +1,1395 @@
+---
+/**
+ * Renders one month of the corkboard.
+ *
+ * Layout pipeline:
+ *   1. Deterministic shuffle (stable per id+monthKey) — breaks the columnar
+ *      "newest first" stack the CSS-columns layout would otherwise create.
+ *   2. Bias toward humans — manual/seed posts render before bot posts so the
+ *      first columns favor people.
+ *   3. Stacking — bot posts that share (source, paper, color) collapse into
+ *      one visible flyer with a "+N" badge. Click → chooser overlay → pick
+ *      one to expand.
+ */
+import type { Post } from '../lib/posts.ts';
+import Flyer from './Flyer.astro';
+import ProfileStamp from './ProfileStamp.astro';
+import { thisMonthKey } from '../lib/months.ts';
+import { listBoardsForUser, crossPinsForBoards } from '../lib/boards.ts';
+import { rsvpCounts, rsvpsByUser, reactionCounts, reactionsByUser, REACTION_EMOJI } from '../lib/social.ts';
+import { utcMsToPtDate } from '../lib/tz.ts';
+
+interface FilterChip {
+  label: string;
+  value: string | null;
+  /** When present, renders as a <details> dropdown with these as menu items. */
+  subchips?: { label: string; value: string }[];
+}
+interface NavLink { href: string; label: string }
+
+interface Props {
+  posts: Post[];
+  monthKey: string;
+  monthLabel: string;
+  prev?: NavLink;
+  next?: NavLink;
+  filterChips: FilterChip[];
+  sourceFilter?: string;
+  discover?: boolean;   // when true, header links back to the curated board
+  q?: string;
+  qTitle?: string;
+  qWhere?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  paperFilter?: string;
+  tagFilter?: string;
+  /** Phase 9 continuous-feed mode: posts are pre-sorted chronologically, no
+   *  shuffle, no stacking, day-grouped sections. */
+  feedMode?: boolean;
+  feedDirection?: 'upcoming' | 'past';
+  /** When set, renders a "load older →" link at the bottom of the feed. */
+  loadOlderHref?: string | null;
+  /** "today" boundary (ms) used for the day grouping + "today" label. */
+  todayMs?: number;
+  /** Cursor for client-side infinite scroll (effective_at ms of last SSR
+   *  row). null = no more pages. */
+  feedInitialCursor?: number | null;
+}
+
+const PAPER_OPTIONS = ['a4', 'postit', 'index', 'polaroid', 'halfsheet', 'receipt',
+                       'business', 'concert', 'matchbook', 'ticket', 'ribbon'];
+
+const {
+  posts, monthKey, monthLabel, prev, next, filterChips, sourceFilter,
+  discover = false,
+  q = '', qTitle = '', qWhere = '', dateFrom = '', dateTo = '', paperFilter = '',
+  tagFilter = '',
+  feedMode = false,
+  feedDirection = 'upcoming',
+  loadOlderHref = null,
+  todayMs = Date.now(),
+  feedInitialCursor = null,
+} = Astro.props;
+const advancedActive = !!(qTitle || qWhere || dateFrom || dateTo || paperFilter || tagFilter);
+const searchActive = !!(q || advancedActive);
+const currentMonth = thisMonthKey();
+const showTodayChip = !!monthKey && monthKey !== currentMonth;
+const todayHref = discover ? `/backroom/${currentMonth}` : '/';
+const sessionUser = Astro.locals.user ?? null;
+const sessionUserId = sessionUser?.id ?? null;
+const sessionUsername = sessionUser?.username ?? null;
+const isAdmin = sessionUser?.role === 'admin';
+const userBoards = sessionUser && Astro.locals.runtime?.env?.DB
+  ? await listBoardsForUser(Astro.locals.runtime.env.DB, sessionUser.id)
+  : [];
+const hasExtraBoards = userBoards.filter((b) => b.slug !== 'public').length > 0;
+
+// RSVP counts + this user's own RSVP set, for the card back to render counts
+// and "going" toggle state without per-card fetches.
+const db = Astro.locals.runtime?.env?.DB;
+const postIds = posts.map((p) => p.id);
+const rsvpMap = db ? await rsvpCounts(db, postIds) : new Map<string, number>();
+const myRsvps = db && sessionUser ? await rsvpsByUser(db, sessionUser.id) : [];
+const rsvpCountsObj = Object.fromEntries(rsvpMap.entries());
+const myRsvpSet = new Set(myRsvps);
+const reactionMap = db ? await reactionCounts(db, postIds) : new Map();
+const myReactionSet = db && sessionUser ? await reactionsByUser(db, sessionUser.id) : new Set<string>();
+
+// Save picker: the viewer's boards (personal + group) and which of them each
+// post is already cross-pinned to ("postId:boardSlug"), for per-card toggles.
+const saveBoards = userBoards.filter((b) => b.slug !== 'public').map((b) => ({ slug: b.slug, name: b.name }));
+const myCrossPins = (db && sessionUser && saveBoards.length)
+  ? [...await crossPinsForBoards(db, saveBoards.map((b) => b.slug))]
+  : [];
+const reactionCountsObj = Object.fromEntries(reactionMap.entries());
+const myReactions = [...myReactionSet];
+// HOT/GOING-BIG sticker thresholds — keep in sync with .sticker CSS.
+const HOT = 5;
+const GOING_BIG = 10;
+
+// ----- deterministic helpers -----
+
+function hashStr(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function rngFrom(seedStr: string): () => number {
+  let seed = hashStr(seedStr) || 1;
+  return () => {
+    seed = (seed * 1103515245 + 12345) >>> 0;
+    return seed / 0x100000000;
+  };
+}
+
+function shuffle<T>(arr: T[], seedStr: string): T[] {
+  const out = [...arr];
+  const rand = rngFrom(seedStr);
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+function rotationFor(post: Post): number {
+  const big = post.paper === 'a4' || post.paper === 'halfsheet' || post.paper === 'concert';
+  const tiny = post.paper === 'ribbon';
+  const range = tiny ? 4 : big ? 5 : 9;
+  return ((hashStr(post.id + 'r') % 10000) / 10000 - 0.5) * 2 * range;
+}
+
+const isBot = (p: Post) => (p.source ?? '').startsWith('bot:');
+
+function feedMonthLabel(monthKey: string): string {
+  // "YYYY-MM" → "may 2026" lowercase.
+  const [y, m] = monthKey.split('-');
+  const utc = Date.UTC(+y, +m - 1, 1);
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC', month: 'long', year: 'numeric',
+  }).format(new Date(utc)).toLowerCase();
+}
+// Bot posts collapse into one visible flyer per (source, paper, color) — the
+// "stack" with a +N badge. Featured bot posts pop OUT of the stack so a pinned
+// 19hz event can sit next to a similarly-papered stack of unpinned ones. Manual
+// posts always get their own card.
+const groupKeyOf = (p: Post) =>
+  isBot(p) && !p.featured ? `${p.source}|${p.paper}|${p.color ?? ''}` : p.id;
+
+// ----- pipeline -----
+
+interface DisplayItem { post: Post; stackIds?: string[]; hasStack: boolean; stackCount: number }
+
+let display: DisplayItem[] = [];
+const hiddenMembers: Post[] = [];
+// Month-grouped sections, only populated in feedMode. Each section gets the
+// original packed CSS-columns masonry so cards fill gaps top-down per column
+// — no big empty "white" space showing the cork-tile gradient.
+interface MonthSection { key: string; label: string; items: DisplayItem[] }
+let monthSections: MonthSection[] = [];
+
+if (feedMode) {
+  // Caller pre-sorted by effective date. Group by PT calendar month so the
+  // current month sits together at the top, then next month, etc. Within
+  // each month we shuffle (deterministic per-month seed) for chaotic
+  // corkboard feel; CSS columns inside each section packs them tight.
+  const byMonth = new Map<string, Post[]>();
+  const monthOrder: string[] = [];
+  for (const p of posts) {
+    const eff = p.startAt ?? new Date(p.postedAt).getTime();
+    const monthKey2 = utcMsToPtDate(eff).slice(0, 7); // YYYY-MM
+    if (!byMonth.has(monthKey2)) {
+      byMonth.set(monthKey2, []);
+      monthOrder.push(monthKey2);
+    }
+    byMonth.get(monthKey2)!.push(p);
+  }
+  monthSections = monthOrder.map((mk) => {
+    const shuffled = shuffle(byMonth.get(mk)!, `${feedDirection}-${mk}`);
+    return {
+      key: mk,
+      label: feedMonthLabel(mk),
+      items: shuffled.map((p) => ({ post: p, hasStack: false, stackCount: 1 })),
+    };
+  });
+  display = monthSections.flatMap((s) => s.items);
+} else {
+  const shuffled = shuffle(posts, monthKey);
+  const human = shuffled.filter((p) => !isBot(p));
+  const bot = shuffled.filter(isBot);
+  const ordered = [...human, ...bot]; // human cards take the leftmost columns
+
+  const groupMembers = new Map<string, Post[]>();
+  for (const p of ordered) {
+    const k = groupKeyOf(p);
+    if (!groupMembers.has(k)) groupMembers.set(k, []);
+    groupMembers.get(k)!.push(p);
+  }
+
+  const seen = new Set<string>();
+  for (const p of ordered) {
+    const k = groupKeyOf(p);
+    if (seen.has(k)) {
+      hiddenMembers.push(p);
+      continue;
+    }
+    seen.add(k);
+    const members = groupMembers.get(k)!;
+    display.push({
+      post: p,
+      hasStack: members.length > 1,
+      stackCount: members.length,
+      stackIds: members.length > 1 ? members.map((m) => m.id) : undefined,
+    });
+  }
+}
+
+---
+<div class={`frame ${feedMode ? 'feed-mode' : ''}`}>
+  <main class="board">
+    {feedMode ? (
+      feedDirection === 'upcoming' ? (
+        <a class="dymo back-to-feed" href="/?view=past" title="scroll back into the archive">‹ what happened</a>
+      ) : (
+        <a class="dymo back-to-feed" href="/" title="today and what's coming up">‹ what's happening</a>
+      )
+    ) : (
+      <a class="dymo back-to-feed" href="/" title="back to what's happening on the wall">‹ what's happening</a>
+    )}
+    <div class="header-bar">
+      {feedMode ? (
+        <span class="dymo month feed-heading">
+          {feedDirection === 'upcoming' ? "what's happening" : 'what happened'}
+        </span>
+      ) : (
+        <>
+          <span class="dymo month">{monthLabel}</span>
+          <div class="header-nav-row">
+            {prev && <a class="dymo nav" href={prev.href} title={`view ${prev.label}`}>‹ {prev.label}</a>}
+            {showTodayChip && <a class="dymo nav today" href={todayHref} title="jump to the current month">↺ today</a>}
+            {next && <a class="dymo nav" href={next.href} title={`view ${next.label}`}>{next.label} ›</a>}
+          </div>
+        </>
+      )}
+    </div>
+    <ProfileStamp user={sessionUser} boards={userBoards} />
+    <div class="nav-menu" data-open={searchActive ? 'true' : 'false'}>
+      <button type="button" class="nav-toggle" title="menu" aria-label="menu" aria-expanded={searchActive ? 'true' : 'false'}>
+        <span class="hamburger" aria-hidden="true"></span>
+      </button>
+      <div class="nav-panel">
+        {!feedMode && (
+          <a class="dymo mode" href="/" title="back to what's happening on the wall">‹ what's happening</a>
+        )}
+        <a class="dymo mode" href="/post" title="compose your own card">+ post</a>
+        {sessionUser && <a class="dymo mode" href={`/backroom/${monthKey}`} title="every event the bots ingested, plus unpinned originals">back room ›</a>}
+        {sessionUser && <a class="dymo mode" href="/members" title="who else is on the board">members</a>}
+        {!sessionUser && (
+          <a class="dymo mode" href="/login" title="sign in">sign in</a>
+        )}
+        <a class="dymo mode" href="/faq" title="frequently asked questions">FAQ ?</a>
+        <details class="search-dropdown" open={searchActive}>
+          <summary class={`dymo mode ${searchActive ? 'active' : ''}`} title="search posts">⌕ search{searchActive ? '*' : ''}</summary>
+          <form class="search-form" method="get">
+          <label class="srow">
+            <span>keyword</span>
+            <input type="search" name="q" value={q} placeholder="search anywhere…" autocomplete="off" />
+          </label>
+          <details class="advanced" open={advancedActive}>
+            <summary class="advanced-toggle">advanced ▾</summary>
+            <div class="advanced-fields">
+              <label class="srow">
+                <span>title</span>
+                <input type="search" name="qTitle" value={qTitle} placeholder="title only" autocomplete="off" />
+              </label>
+              <label class="srow">
+                <span>where</span>
+                <input type="search" name="qWhere" value={qWhere} placeholder="venue / neighborhood" autocomplete="off" />
+              </label>
+              <label class="srow">
+                <span>from</span>
+                <input type="month" name="dateFrom" value={dateFrom} />
+              </label>
+              <label class="srow">
+                <span>to</span>
+                <input type="month" name="dateTo" value={dateTo} />
+              </label>
+              <label class="srow">
+                <span>paper</span>
+                <select name="paper">
+                  <option value="">any</option>
+                  {PAPER_OPTIONS.map((p) => (
+                    <option value={p} selected={paperFilter === p}>{p}</option>
+                  ))}
+                </select>
+              </label>
+              <label class="srow">
+                <span>tags</span>
+                <input type="search" name="tag" value={tagFilter} placeholder="mission · drag · mission+drag" autocomplete="off" />
+              </label>
+            </div>
+          </details>
+          <div class="search-actions">
+            <button type="submit" class="dymo small-btn">search</button>
+            {searchActive && <a class="search-clear" href={Astro.url.pathname}>clear</a>}
+          </div>
+        </form>
+        </details>
+      </div>
+    </div>
+    <div class="filter-bar">
+      {filterChips.map((c) => {
+        const active = (sourceFilter ?? null) === c.value;
+        if (c.subchips) {
+          // Active state: chip is highlighted if either the parent value or any
+          // subchip value matches the current source filter.
+          const subActive = c.subchips.some((sc) => sc.value === sourceFilter);
+          const dropdownActive = active || subActive;
+          const parentHref = c.value ? `?source=${encodeURIComponent(c.value)}` : '?';
+          return (
+            <details class="filter-dropdown">
+              <summary class={`dymo filter ${dropdownActive ? 'active' : ''}`}>{c.label} ▾</summary>
+              <div class="dropdown-menu">
+                <a class={`dymo filter ${active ? 'active' : ''}`} href={parentHref}>all</a>
+                {c.subchips.map((sc) => {
+                  const scActive = sc.value === sourceFilter;
+                  return <a class={`dymo filter ${scActive ? 'active' : ''}`} href={`?source=${encodeURIComponent(sc.value)}`}>{sc.label}</a>;
+                })}
+              </div>
+            </details>
+          );
+        }
+        const href = c.value ? `?source=${encodeURIComponent(c.value)}` : '?';
+        return <a class={`dymo filter ${active ? 'active' : ''}`} href={href}>{c.label}</a>;
+      })}
+    </div>
+    <a class="dymo attribution" href="https://atomsclark.com" target="_blank" rel="noopener">built by adams clark</a>
+    {display.length === 0 ? (
+      <div class="empty-board">
+        {feedMode
+          ? (feedDirection === 'upcoming'
+              ? "nothing on the wall — check back room or scroll into the past"
+              : "no past posts in this window")
+          : "no posts here yet · check another month"}
+      </div>
+    ) : feedMode ? (
+      <>
+        <div class="feed-months" data-direction={feedDirection} data-next-cursor={feedInitialCursor ?? ''}>
+          {monthSections.map((sec) => (
+            <section class="feed-month" data-month={sec.key}>
+              <div class="feed-month-label-wrap">
+                <span class="dymo feed-month-label">{sec.label}</span>
+              </div>
+              <div class="grid">
+                {sec.items.map((d) => (
+                  <div class="flyer-cell">
+                    <Flyer
+                      post={d.post}
+                      rotation={rotationFor(d.post)}
+                      hasStack={false}
+                      rsvpCount={rsvpMap.get(d.post.id) ?? 0}
+                      reactions={reactionMap.get(d.post.id) ?? []}
+                    />
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+        <div class="feed-sentinel" id="feedSentinel" hidden={!feedInitialCursor}>
+          <span class="feed-sentinel-label">loading more…</span>
+        </div>
+        {loadOlderHref && (
+          <noscript>
+            <div class="feed-load-more">
+              <a class="dymo nav" href={loadOlderHref}>load older posts ›</a>
+            </div>
+          </noscript>
+        )}
+      </>
+    ) : (
+      <div class="grid">
+        {display.map((d) => (
+          <div class="flyer-cell">
+            <Flyer
+              post={d.post}
+              rotation={rotationFor(d.post)}
+              hasStack={d.hasStack}
+              stackIds={d.stackIds}
+              stackCount={d.stackCount}
+              rsvpCount={rsvpMap.get(d.post.id) ?? 0}
+              reactions={reactionMap.get(d.post.id) ?? []}
+            />
+          </div>
+        ))}
+      </div>
+    )}
+  </main>
+</div>
+
+<!-- Hidden DOM nodes for the non-leader members of each stack. The chooser
+     overlay clones from these when a stack is opened. Not visible on the
+     board. -->
+<div id="stack-members" hidden>
+  {hiddenMembers.map((post) => (
+    <Flyer post={post} rotation={0} />
+  ))}
+</div>
+
+<!-- Single-card overlay: zoom + flip-to-back -->
+<div class="overlay" id="overlay" aria-hidden="true">
+  <div class="flip" id="flip">
+    <div class="face front" id="flipFront"></div>
+    <div class="face back" id="flipBack"></div>
+  </div>
+</div>
+
+<!-- Stack chooser overlay: pick a card from a stack -->
+<div class="chooser" id="chooser" aria-hidden="true">
+  <div class="chooser-inner" id="chooserInner"></div>
+</div>
+
+<div id="measure"></div>
+
+<script is:inline define:vars={{ posts, sessionUserId, sessionUsername, isAdmin, rsvpCountsObj, myRsvps, reactionCountsObj, myReactions, REACTION_EMOJI, HOT, GOING_BIG, saveBoards, myCrossPins }}>
+  // Hamburger toggle lives in Base.astro now (covers every page).
+  const myRsvpsSet = new Set(myRsvps);
+  const myReactionsSet = new Set(myReactions);
+  const overlay = document.getElementById('overlay');
+  const flip = document.getElementById('flip');
+  const front = document.getElementById('flipFront');
+  const back = document.getElementById('flipBack');
+  const measureHost = document.getElementById('measure');
+  const chooser = document.getElementById('chooser');
+  const chooserInner = document.getElementById('chooserInner');
+  const byId = Object.fromEntries(posts.map((p) => [p.id, p]));
+  let openPostId = null;   // id of the card currently shown in the overlay
+  const myCrossPinsSet = new Set(myCrossPins || []);
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  }
+
+  function linkifyMentions(escaped) {
+    return escaped.replace(/(^|[^\w@])@([a-z0-9_-]{2,30})\b/gi,
+      (_f, pre, name) => `${pre}<a href="/b/${name.toLowerCase()}" class="mention">@${name}</a>`);
+  }
+
+  const TOKEN_KEY = 'bulletin_edit_tokens';
+  function loadTokens() {
+    try { return JSON.parse(localStorage.getItem(TOKEN_KEY) || '{}'); }
+    catch { return {}; }
+  }
+  function ownsPost(p) {
+    if (p.source !== 'manual') return false;
+    // Auth-backed ownership (Phase 6 onwards).
+    if (sessionUserId && p.createdBy && p.createdBy === sessionUserId) return true;
+    if (isAdmin) return true;
+    // Legacy localStorage edit_token for posts created before Phase 6.
+    return !p.createdBy && !!loadTokens()[p.id];
+  }
+
+  function formatEventTime(p) {
+    if (!p.startAt) return null;
+    const start = new Date(p.startAt);
+    const end = p.endAt ? new Date(p.endAt) : null;
+    const tz = 'America/Los_Angeles';
+    const dateFmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' });
+    const timeFmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' });
+    const startDate = dateFmt.format(start);
+    if (p.allDay) {
+      if (!end) return `${startDate} · all day`;
+      const endDate = dateFmt.format(end);
+      return startDate === endDate ? `${startDate} · all day` : `${startDate} → ${endDate}`;
+    }
+    const startTime = timeFmt.format(start).toLowerCase().replace(' ', '');
+    if (!end) return `${startDate} · ${startTime} PT`;
+    const endDate = dateFmt.format(end);
+    const endTime = timeFmt.format(end).toLowerCase().replace(' ', '');
+    return startDate === endDate
+      ? `${startDate} · ${startTime}–${endTime} PT`
+      : `${startDate} ${startTime} → ${endDate} ${endTime} PT`;
+  }
+
+  function buildBack(p) {
+    const e = escapeHtml;
+    const rows = [];
+    rows.push(`<div class="title">${e(p.title)}</div>`);
+    const eventTime = formatEventTime(p);
+    if (eventTime) rows.push(`<div class="row"><span class="label">when</span><span class="val">${e(eventTime)}</span></div>`);
+    if (p.date && p.date !== eventTime) {
+      const label = eventTime ? 'listed' : 'when';
+      rows.push(`<div class="row"><span class="label">${label}</span><span class="val">${e(p.date)}</span></div>`);
+    }
+    if (p.where)   rows.push(`<div class="row"><span class="label">where</span><span class="val">${e(p.where)}</span></div>`);
+    if (p.recurrence) {
+      const r = p.recurrence;
+      let pretty = r.toLowerCase();
+      if (r === 'PERMANENT') pretty = 'always on the wall';
+      else if (r === 'FREQ=DAILY') pretty = 'every day';
+      else if (r === 'FREQ=WEEKLY') pretty = 'every week';
+      else if (r === 'FREQ=MONTHLY') pretty = 'every month';
+      else if (r === 'FREQ=YEARLY') pretty = 'every year';
+      else {
+        const wk = /^FREQ=WEEKLY;INTERVAL=(\d+)$/.exec(r);
+        const byday = /^FREQ=MONTHLY;BYDAY=([1-5])(SU|MO|TU|WE|TH|FR|SA)$/.exec(r);
+        if (wk) pretty = `every ${wk[1]} weeks`;
+        else if (byday) {
+          const ord = ['', '1st', '2nd', '3rd', '4th', '5th'][+byday[1]];
+          const day = { SU: 'Sunday', MO: 'Monday', TU: 'Tuesday', WE: 'Wednesday', TH: 'Thursday', FR: 'Friday', SA: 'Saturday' }[byday[2]];
+          pretty = `${ord} ${day} each month`;
+        }
+      }
+      rows.push(`<div class="row"><span class="label">repeats</span><span class="val">${e(pretty)}</span></div>`);
+    }
+    if (p.body) {
+      const bodyHtml = p.source === 'manual' ? linkifyMentions(e(p.body)) : e(p.body);
+      rows.push(`<div class="body-row">${bodyHtml}</div>`);
+    }
+    if (p.caption) rows.push(`<div class="body-row">${e(p.caption)}</div>`);
+    const actions = [];
+    if (p.url) {
+      actions.push(`<a class="back-btn" href="${e(p.url)}" target="_blank" rel="noopener">visit url ↗</a>`);
+    }
+    if ((p.source || '').startsWith('bot:')) {
+      actions.push(`<a class="back-btn" href="/event/${encodeURIComponent(p.id)}.ics" download>📅 add to calendar</a>`);
+    }
+    actions.push(`<button class="back-btn share-btn" data-id="${e(p.id)}">🔗 share</button>`);
+    const pinLabel = p.featured ? '📍 unpin from board' : '📌 pin to board';
+    actions.push(`<button class="back-btn pin-btn" data-id="${e(p.id)}" data-featured="${p.featured ? 1 : 0}">${pinLabel}</button>`);
+    // RSVP toggle. Always shown to logged-in users.
+    const attending = myRsvpsSet.has(p.id);
+    const rsvpCount = rsvpCountsObj[p.id] ?? 0;
+    const rsvpLabel = attending ? '✓ going' : '➕ going';
+    actions.push(`<button class="back-btn rsvp-btn" data-id="${e(p.id)}" data-attending="${attending ? 1 : 0}">${rsvpLabel} <span class="rsvp-count" data-id="${e(p.id)}">${rsvpCount ? `· ${rsvpCount}` : ''}</span></button>`);
+    // When the user has explicitly pinned/unpinned a bot post, offer a
+    // "release" button to put it back under the heuristic's control.
+    if (p.featureLocked && (p.source || '').startsWith('bot:')) {
+      actions.push(`<button class="back-btn release-btn" data-id="${e(p.id)}" title="clear the manual pin lock — bot may re-feature or unfeature on next run">↺ let bots decide</button>`);
+    }
+    // Save picker — toggle the post on any of the viewer's boards (personal +
+    // group). Checked state comes from myCrossPinsSet ("postId:boardSlug").
+    if (Array.isArray(saveBoards) && saveBoards.length) {
+      const items = saveBoards.map((b) => {
+        const on = myCrossPinsSet.has(`${p.id}:${b.slug}`);
+        return `<button type="button" class="save-toggle" data-id="${e(p.id)}" data-slug="${e(b.slug)}" data-on="${on ? 1 : 0}">`
+          + `<span class="save-check">${on ? '☑' : '☐'}</span> ${e(b.name)}</button>`;
+      }).join('');
+      actions.push(`<details class="save-picker"><summary class="back-btn">↗ save to…</summary><div class="save-picker-menu">${items}</div></details>`);
+    }
+    if (ownsPost(p)) {
+      actions.push(`<a class="back-btn" href="/post?edit=${encodeURIComponent(p.id)}">✎ edit</a>`);
+      actions.push(`<button class="back-btn delete-btn" data-id="${e(p.id)}">🗑 delete</button>`);
+    }
+    rows.push(`<div class="back-actions">${actions.join('')}</div>`);
+    // Stamp strip — small circle avatars of everyone who's RSVP'd. Always
+    // rendered for logged-in viewers; populated lazily on flip from /api/rsvp.
+    if (sessionUserId) {
+      rows.push(`<div class="stamp-strip" data-post-id="${e(p.id)}" data-loaded="0" hidden></div>`);
+    }
+    // Reaction bar — members only. Mirrors the server REACTION_EMOJI list.
+    if (sessionUserId) {
+      const tallies = reactionCountsObj[p.id] ?? [];
+      const countOf = (em) => (tallies.find((t) => t.emoji === em)?.count ?? 0);
+      const btns = REACTION_EMOJI.map((em) => {
+        const on = myReactionsSet.has(`${p.id}:${em}`) ? ' on' : '';
+        const n = countOf(em);
+        return `<button class="reaction-btn${on}" data-id="${e(p.id)}" data-emoji="${e(em)}">${em}<span class="reaction-n">${n || ''}</span></button>`;
+      }).join('');
+      rows.push(`<div class="back-reactions">${btns}</div>`);
+    }
+    if (Array.isArray(p.tags) && p.tags.length) {
+      const chips = p.tags.map((t) => `<a class="tag-chip" href="/t/${encodeURIComponent(t)}">#${e(t)}</a>`).join('');
+      rows.push(`<div class="back-tags">${chips}</div>`);
+    }
+    // Comments section — lazy-loaded on card open via wireComments().
+    rows.push(`<div class="back-comments" data-post-id="${e(p.id)}">
+      <div class="back-comments-list">loading…</div>
+      <form class="back-comment-form">
+        <textarea class="back-comment-input" data-mentions rows="2" maxlength="600" placeholder="say something…"></textarea>
+        <button type="submit" class="back-btn">post comment</button>
+      </form>
+    </div>`);
+    let sourceLine;
+    if (p.source === 'manual') {
+      // Author display is gated to logged-in users for the same privacy reason
+      // as the attendees list — public visitors see a generic "posted manually".
+      if (p.authorUsername && sessionUserId) {
+        const name = p.authorDisplay ? `${e(p.authorDisplay)} (@${e(p.authorUsername)})` : `@${e(p.authorUsername)}`;
+        sourceLine = `posted by <a href="/b/${encodeURIComponent(p.authorUsername)}">${name}</a>`;
+      } else {
+        sourceLine = 'posted manually';
+      }
+    } else {
+      sourceLine = `source · ${e(p.source || 'manual')}`;
+    }
+    rows.push(`<div class="source">${sourceLine}</div>`);
+    return rows.join('');
+  }
+
+  async function wireComments(container) {
+    if (!container) return;
+    const postId = container.getAttribute('data-post-id');
+    const listEl = container.querySelector('.back-comments-list');
+    const form = container.querySelector('.back-comment-form');
+    const input = container.querySelector('.back-comment-input');
+
+    async function refresh() {
+      try {
+        const res = await fetch(`/api/comments/${encodeURIComponent(postId)}`);
+        const comments = await res.json();
+        if (!comments.length) {
+          listEl.innerHTML = `<div class="back-comments-empty">no comments yet · be first</div>`;
+          return;
+        }
+        listEl.innerHTML = comments.map((c) => {
+          const when = new Date(c.posted_at).toLocaleString();
+          const isAuthor = sessionUserId === c.user_id;
+          const canDelete = isAuthor || isAdmin;
+          const safe = (s) => String(s).replace(/[&<>"]/g, (ch) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+          const edited = c.edited_at ? ` <span class="back-comment-edited">(edited)</span>` : '';
+          const editBtn = isAuthor ? `<button class="back-comment-edit" data-cid="${safe(c.id)}" title="edit">edit</button>` : '';
+          const del = canDelete ? `<button class="back-comment-del" data-cid="${safe(c.id)}" title="delete">×</button>` : '';
+          const name = c.display_name || `@${c.username}`;
+          return `<div class="back-comment" data-cid="${safe(c.id)}"><div class="back-comment-head"><span class="back-comment-author">${safe(name)}</span><span class="back-comment-when">${safe(when)}${edited}</span>${editBtn}${del}</div><div class="back-comment-body" data-raw="${safe(c.body)}">${linkifyMentions(safe(c.body))}</div></div>`;
+        }).join('');
+      } catch (err) {
+        listEl.innerHTML = `<div class="back-comments-empty">couldn't load comments</div>`;
+      }
+    }
+
+    listEl.addEventListener('click', async (e) => {
+      const delBtn = e.target.closest('.back-comment-del');
+      if (delBtn) {
+        const cid = delBtn.getAttribute('data-cid');
+        if (!cid) return;
+        if (!confirm('delete this comment?')) return;
+        delBtn.disabled = true;
+        try {
+          const res = await fetch(`/api/comments/${encodeURIComponent(postId)}?cid=${encodeURIComponent(cid)}`, { method: 'DELETE' });
+          if (!res.ok) throw new Error(String(res.status));
+          refresh();
+        } catch { delBtn.disabled = false; }
+        return;
+      }
+
+      const editBtn = e.target.closest('.back-comment-edit');
+      if (editBtn) {
+        const wrap = editBtn.closest('.back-comment');
+        const bodyEl = wrap.querySelector('.back-comment-body');
+        const cid = editBtn.getAttribute('data-cid');
+        const raw = bodyEl.getAttribute('data-raw') || '';
+        const ta = document.createElement('textarea');
+        ta.className = 'back-comment-input';
+        ta.setAttribute('data-mentions', '');
+        ta.rows = 2;
+        ta.maxLength = 600;
+        ta.value = raw;
+        bodyEl.innerHTML = '';
+        bodyEl.appendChild(ta);
+        const save = document.createElement('button');
+        save.className = 'back-btn back-comment-edit-save';
+        save.textContent = 'save';
+        save.setAttribute('data-cid', cid);
+        const cancel = document.createElement('button');
+        cancel.className = 'back-btn back-comment-edit-cancel';
+        cancel.textContent = 'cancel';
+        bodyEl.appendChild(save);
+        bodyEl.appendChild(cancel);
+        ta.focus();
+        return;
+      }
+
+      const saveBtn = e.target.closest('.back-comment-edit-save');
+      if (saveBtn) {
+        const wrap = saveBtn.closest('.back-comment');
+        const ta = wrap.querySelector('textarea.back-comment-input');
+        const cid = saveBtn.getAttribute('data-cid');
+        const body = (ta.value || '').trim();
+        if (!body) return;
+        saveBtn.disabled = true;
+        try {
+          const res = await fetch(`/api/comments/${encodeURIComponent(postId)}?cid=${encodeURIComponent(cid)}`, {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ body }),
+          });
+          if (!res.ok) throw new Error(String(res.status));
+          refresh();
+        } catch { saveBtn.disabled = false; }
+        return;
+      }
+
+      if (e.target.closest('.back-comment-edit-cancel')) { refresh(); return; }
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const body = (input.value || '').trim();
+      if (!body) return;
+      const submit = form.querySelector('button[type="submit"]');
+      submit.disabled = true;
+      try {
+        const res = await fetch(`/api/comments/${encodeURIComponent(postId)}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ body }),
+        });
+        if (!res.ok) throw new Error(String(res.status));
+        input.value = '';
+        refresh();
+      } catch {
+        submit.textContent = '⚠ failed';
+      } finally {
+        submit.disabled = false;
+      }
+    });
+
+    refresh();
+  }
+
+  function findFlyerNode(id) {
+    // Look in board first, then in hidden stack members.
+    return document.querySelector(`.flyer[data-id="${id}"]`);
+  }
+
+  function openExpand(id) {
+    const p = byId[id];
+    if (!p) return;
+    const node = findFlyerNode(id);
+    if (!node) return;
+    openPostId = id;
+
+    flip.classList.remove('flipped');
+
+    const clone = node.cloneNode(true);
+    clone.removeAttribute('style');
+    clone.classList.remove('has-stack');
+    clone.classList.add('expanded');
+    // strip stack badge if present in clone
+    const badge = clone.querySelector('.stack-count');
+    if (badge) badge.remove();
+
+    clone.style.zoom = '1';
+    clone.style.position = 'static';
+    measureHost.innerHTML = '';
+    measureHost.appendChild(clone);
+    const naturalW = clone.offsetWidth;
+    const naturalH = clone.offsetHeight;
+
+    // visualViewport gives the post-address-bar height on iOS Safari, so the
+    // expanded card actually fits without the bottom caption getting clipped.
+    // Fall back to innerWidth/innerHeight on browsers that don't expose it.
+    // Subtract safe-area-inset top/bottom so the notch / dynamic island /
+    // home indicator can't crop the card. Use a fatter bottom buffer for the
+    // polaroid: its caption-front sits in the bottom 38px of padding and is
+    // the most-likely-to-be-clipped element across browsers, especially
+    // Firefox iOS where the bottom toolbar can creep up over content.
+    // Use the SMALLEST viewport height we can detect: innerHeight gives the
+    // "small viewport" (svh) on iOS — the size when all browser chrome is
+    // showing. visualViewport.height can be larger (= dvh) and inflate the
+    // zoom past what fits when toolbars later appear. Min of the two is
+    // always safe.
+    const vw = Math.min(window.visualViewport?.width ?? Infinity, window.innerWidth);
+    const vh = Math.min(window.visualViewport?.height ?? Infinity, window.innerHeight);
+    const safeTop = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-top')) || 0;
+    const safeBottom = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-bottom')) || 0;
+    const isPolaroid = clone.classList.contains('paper-polaroid');
+    // Generous padding everywhere because PWA standalone mode + dynamic
+    // island + home indicator + Firefox iOS toolbar all eat into the area
+    // where we'd otherwise place the bottom edge of the polaroid caption.
+    const padW = 24;
+    const padTop = 40;
+    const padBottom = isPolaroid ? 100 : 48;
+    const maxW = vw - padW * 2;
+    const maxH = vh - padTop - padBottom - safeTop - safeBottom;
+    // 8% safety margin so floating-point + zoom-rendering rounding never
+    // pushes the bottom edge off-screen on real iPhones.
+    const fit = naturalW && naturalH ? Math.min(maxW / naturalW, maxH / naturalH) : 1;
+    const zoom = Math.min(fit * 0.92, 5);
+
+    clone.style.position = '';
+    clone.style.zoom = String(zoom);
+    front.innerHTML = '';
+    front.appendChild(clone);
+    back.innerHTML = buildBack(p);
+    wireComments(back.querySelector('.back-comments'));
+    loadStampStrip(back.querySelector('.stamp-strip'));
+
+    const finalW = Math.round(naturalW * zoom);
+    const finalH = Math.round(naturalH * zoom);
+    flip.style.width = Math.min(finalW, maxW) + 'px';
+    flip.style.height = Math.min(finalH, maxH) + 'px';
+
+    overlay.classList.add('open');
+    overlay.setAttribute('aria-hidden', 'false');
+    document.documentElement.classList.add('scroll-lock');
+    document.body.classList.add('scroll-lock');
+  }
+
+  function closeExpand() {
+    overlay.classList.remove('open');
+    overlay.setAttribute('aria-hidden', 'true');
+    if (!chooser.classList.contains('open')) {
+      document.documentElement.classList.remove('scroll-lock');
+      document.body.classList.remove('scroll-lock');
+    }
+    // If the card was just unpinned, it no longer belongs on the curated wall —
+    // drop it without a full reload. Leave it alone on past/back-room/search
+    // views, where unfeatured cards legitimately show.
+    const closedId = openPostId;
+    openPostId = null;
+    if (closedId && byId[closedId] && byId[closedId].featured === false && onCuratedWall()) {
+      document.querySelectorAll(`.feed-months .flyer[data-id="${CSS.escape(closedId)}"]`).forEach((n) => {
+        n.style.transition = 'opacity .25s ease';
+        n.style.opacity = '0';
+        setTimeout(() => n.remove(), 260);
+      });
+    }
+  }
+
+  // The curated "what's happening" wall = upcoming, no past view, no active
+  // search. Only there does unpinning mean a card should vanish.
+  function onCuratedWall() {
+    const root = document.querySelector('.feed-months');
+    if (!root || root.getAttribute('data-direction') !== 'upcoming') return false;
+    const sp = new URL(location.href).searchParams;
+    if (sp.get('view') === 'past') return false;
+    return !['q', 'qTitle', 'qWhere', 'paper', 'tag'].some((k) => sp.get(k));
+  }
+
+  function openChooser(stackIds) {
+    chooserInner.innerHTML = '';
+    for (const id of stackIds) {
+      const node = findFlyerNode(id);
+      if (!node) continue;
+      const clone = node.cloneNode(true);
+      clone.removeAttribute('style');
+      clone.classList.remove('has-stack');
+      clone.classList.add('chooser-card');
+      const badge = clone.querySelector('.stack-count');
+      if (badge) badge.remove();
+      clone.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeChooser();
+        openExpand(id);
+      });
+      chooserInner.appendChild(clone);
+    }
+    chooser.classList.add('open');
+    chooser.setAttribute('aria-hidden', 'false');
+    document.documentElement.classList.add('scroll-lock');
+    document.body.classList.add('scroll-lock');
+  }
+
+  function closeChooser() {
+    chooser.classList.remove('open');
+    chooser.setAttribute('aria-hidden', 'true');
+    if (!overlay.classList.contains('open')) {
+      document.documentElement.classList.remove('scroll-lock');
+      document.body.classList.remove('scroll-lock');
+    }
+  }
+
+  // Wire flyer clicks: stacked → chooser, single → expand.
+  // Event-delegated flyer click — covers SSR-rendered cards AND any cards
+  // appended later by the infinite-scroll loader. Don't fire when the tap
+  // lands on an in-card button (pin-front, etc.) — those have their own
+  // document-level handlers.
+  document.querySelector('.board')?.addEventListener('click', (e) => {
+    const flyer = e.target.closest('.board .flyer');
+    if (!flyer) return;
+    if (e.target.closest('button, a')) return;
+    e.stopPropagation();
+    const stack = flyer.getAttribute('data-stack');
+    if (stack) {
+      try { openChooser(JSON.parse(stack)); } catch { openExpand(flyer.getAttribute('data-id')); }
+    } else {
+      openExpand(flyer.getAttribute('data-id'));
+    }
+  });
+
+  flip.addEventListener('click', (e) => {
+    // Don't flip when the user is interacting with a back-side button, link,
+    // comment field, stamp link, or any form element. Without input/textarea
+    // in this allowlist, tapping the comment box bubbles up and re-flips the
+    // card mid-typing.
+    if (e.target.closest('.back-btn, a, button, input, textarea, select, form, .back-comments, .stamp-strip')) return;
+    e.stopPropagation();
+    flip.classList.toggle('flipped');
+  });
+
+  // Pin-to-board / unpin-from-board. Wired to BOTH the back-side button and
+  // every front-side .pin-front icon — the front-side version saves a flip.
+  // After the toggle, sync state to every pin-btn for the same post id.
+  async function togglePin(btn) {
+    const id = btn.getAttribute('data-id');
+    if (!id) return;
+    const current = btn.getAttribute('data-featured') === '1';
+    const next = current ? 0 : 1;
+    const isFront = btn.classList.contains('pin-front');
+    const original = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '…';
+    try {
+      const res = await fetch(`/api/feature/${encodeURIComponent(id)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ featured: next }),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      if (byId[id]) byId[id].featured = !!next;
+      // Sync every pin button (front + back overlay) for this post id. The front
+      // pin keeps the 📍/📌 emoji as the state cue; the disc behind it is the
+      // pin color (pin-unfeatured dims the not-yet-pinned state).
+      document.querySelectorAll(`.pin-btn[data-id="${CSS.escape(id)}"]`).forEach((el) => {
+        el.setAttribute('data-featured', String(next));
+        if (el.classList.contains('pin-front')) {
+          el.textContent = next ? '📍' : '📌';
+          el.classList.toggle('pin-unfeatured', !next);
+          el.setAttribute('title', next ? 'unpin from board' : 'pin to board');
+          el.setAttribute('aria-label', next ? 'unpin from board' : 'pin to board');
+        } else {
+          el.textContent = next ? '📍 unpin from board' : '📌 pin to board';
+        }
+      });
+    } catch (err) {
+      btn.textContent = isFront ? '⚠' : '⚠ failed — retry';
+      setTimeout(() => { btn.textContent = original; }, 1500);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  back.addEventListener('click', (e) => {
+    const pinBtn = e.target.closest('.pin-btn');
+    if (pinBtn) {
+      e.stopPropagation();
+      togglePin(pinBtn);
+      return;
+    }
+    const delBtn = e.target.closest('.delete-btn');
+    if (delBtn) {
+      e.stopPropagation();
+      deletePost(delBtn);
+      return;
+    }
+    const relBtn = e.target.closest('.release-btn');
+    if (relBtn) {
+      e.stopPropagation();
+      releaseLock(relBtn);
+      return;
+    }
+    const saveToggle = e.target.closest('.save-toggle');
+    if (saveToggle) {
+      e.stopPropagation();
+      toggleCrossPin(saveToggle);
+      return;
+    }
+    const reactionBtn = e.target.closest('.reaction-btn');
+    if (reactionBtn) {
+      e.stopPropagation();
+      toggleReaction(reactionBtn);
+      return;
+    }
+    const shareBtn = e.target.closest('.share-btn');
+    if (shareBtn) {
+      e.stopPropagation();
+      const url = `${location.origin}/p/${encodeURIComponent(shareBtn.getAttribute('data-id'))}`;
+      if (navigator.share) {
+        navigator.share({ url }).catch(() => {});
+      } else {
+        navigator.clipboard?.writeText(url).then(() => {
+          shareBtn.textContent = '✓ link copied';
+          setTimeout(() => { shareBtn.textContent = '🔗 share'; }, 1500);
+        });
+      }
+      return;
+    }
+    const rsvpBtn = e.target.closest('.rsvp-btn');
+    if (rsvpBtn) {
+      e.stopPropagation();
+      toggleRsvp(rsvpBtn);
+      return;
+    }
+  });
+
+  async function loadStampStrip(container) {
+    if (!container) return;
+    if (container.getAttribute('data-loaded') === '1') return;
+    container.setAttribute('data-loaded', '1');
+    const postId = container.getAttribute('data-post-id');
+    try {
+      const res = await fetch(`/api/rsvp/${encodeURIComponent(postId)}`);
+      if (!res.ok) throw new Error(String(res.status));
+      const { attendees } = await res.json();
+      if (!attendees.length) { container.hidden = true; return; }
+      container.hidden = false;
+      const safe = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+      const stamps = attendees.map((a) => {
+        const name = a.display_name || `@${a.username}`;
+        return `<a class="stamp" href="/b/${encodeURIComponent(a.username)}" title="${safe(name)}"><img src="${safe(a.stamp_url)}" alt="${safe(name)}" loading="lazy"/></a>`;
+      }).join('');
+      container.innerHTML = `<div class="stamp-strip-label">stamped by</div><div class="stamp-strip-row">${stamps}</div>`;
+    } catch {
+      container.hidden = true;
+    }
+  }
+
+  async function toggleRsvp(btn) {
+    const id = btn.getAttribute('data-id');
+    if (!id) return;
+    btn.disabled = true;
+    try {
+      const res = await fetch(`/api/rsvp/${encodeURIComponent(id)}`, { method: 'POST' });
+      if (!res.ok) throw new Error(String(res.status));
+      const { attending } = await res.json();
+      btn.setAttribute('data-attending', attending ? '1' : '0');
+      const countSpan = btn.querySelector('.rsvp-count');
+      const cur = parseInt((countSpan.textContent.match(/\d+/) ?? ['0'])[0], 10) || 0;
+      const next = attending ? cur + 1 : Math.max(0, cur - 1);
+      countSpan.textContent = next ? `· ${next}` : '';
+      // Replace the label keeping the count span intact.
+      btn.firstChild.nodeValue = attending ? '✓ going ' : '➕ going ';
+      if (attending) myRsvpsSet.add(id); else myRsvpsSet.delete(id);
+      // Refresh the stamp strip so the viewer's own stamp appears/disappears.
+      const strip = back.querySelector(`.stamp-strip[data-post-id="${CSS.escape(id)}"]`);
+      if (strip) { strip.setAttribute('data-loaded', '0'); loadStampStrip(strip); }
+    } catch {
+      btn.textContent = '⚠ failed';
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // Set the reaction to an absolute on/off state and reconcile tallies, button
+  // highlight, and the front-of-card badge. Idempotent and keyed on
+  // myReactionsSet, so optimistic-apply / revert / server-reconcile are exact
+  // no matter how many times it runs for the same (post, emoji).
+  function applyReaction(postId, emoji, on) {
+    const key = `${postId}:${emoji}`;
+    const had = myReactionsSet.has(key);
+    const tallies = reactionCountsObj[postId] ?? (reactionCountsObj[postId] = []);
+    let t = tallies.find((x) => x.emoji === emoji);
+    if (on && !had) {
+      if (!t) { t = { emoji, count: 0 }; tallies.push(t); }
+      t.count += 1;
+      myReactionsSet.add(key);
+    } else if (!on && had) {
+      if (t) {
+        t.count -= 1;
+        if (t.count <= 0) { const i = tallies.indexOf(t); if (i >= 0) { tallies.splice(i, 1); t = undefined; } }
+      }
+      myReactionsSet.delete(key);
+    }
+    tallies.sort((a, b) => b.count - a.count);
+    document.querySelectorAll(`.reaction-btn[data-id="${CSS.escape(postId)}"][data-emoji="${CSS.escape(emoji)}"]`).forEach((b) => {
+      b.classList.toggle('on', on);
+      const nSpan = b.querySelector('.reaction-n');
+      if (nSpan) nSpan.textContent = (t && t.count > 0) ? String(t.count) : '';
+    });
+    syncReactionBadge(postId);
+  }
+
+  async function toggleReaction(btn) {
+    const postId = btn.getAttribute('data-id');
+    const emoji = btn.getAttribute('data-emoji');
+    if (!postId || !emoji) return;
+    // One in-flight request per button — ignore rapid re-taps (replaces the old
+    // disabled-button guard) WITHOUT blocking the instant visual flip below.
+    if (btn.dataset.pending === '1') return;
+    // Optimistic: flip the UI on tap so it feels instant, then reconcile against
+    // the server's authoritative `reacted` value (revert on failure).
+    const wasOn = myReactionsSet.has(`${postId}:${emoji}`);
+    applyReaction(postId, emoji, !wasOn);
+    btn.dataset.pending = '1';
+    try {
+      const res = await fetch(`/api/reactions/${encodeURIComponent(postId)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ emoji }),
+      });
+      if (!res.ok) { applyReaction(postId, emoji, wasOn); return; }
+      const { reacted } = await res.json();
+      if (reacted !== !wasOn) applyReaction(postId, emoji, reacted);
+    } catch {
+      applyReaction(postId, emoji, wasOn);
+    } finally {
+      btn.dataset.pending = '0';
+    }
+  }
+
+  function syncReactionBadge(postId) {
+    const top = (reactionCountsObj[postId] ?? []).slice(0, 3);
+    document.querySelectorAll(`.flyer[data-id="${CSS.escape(postId)}"]`).forEach((flyer) => {
+      let badge = flyer.querySelector('.reaction-badge');
+      if (!top.length) { if (badge) badge.remove(); return; }
+      if (!badge) {
+        badge = document.createElement('div');
+        badge.className = 'reaction-badge';
+        badge.setAttribute('aria-hidden', 'true');
+        flyer.appendChild(badge);
+      }
+      // r.emoji is from the server-side REACTION_EMOJI const (no user input), so it's safe unescaped here.
+      badge.innerHTML = top.map((r) => `<span class="reaction-badge-item">${r.emoji}${r.count}</span>`).join('');
+    });
+  }
+
+  async function toggleCrossPin(btn) {
+    if (btn.dataset.pending) return;
+    const id = btn.getAttribute('data-id');
+    const slug = btn.getAttribute('data-slug');
+    if (!id || !slug) return;
+    const wasOn = btn.getAttribute('data-on') === '1';
+    const next = !wasOn;
+    const check = btn.querySelector('.save-check');
+    btn.dataset.pending = '1';
+    // Optimistic flip.
+    btn.setAttribute('data-on', next ? '1' : '0');
+    if (check) check.textContent = next ? '☑' : '☐';
+    try {
+      const res = next
+        ? await fetch(`/api/cross-pin/${encodeURIComponent(id)}`, {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ boardSlug: slug }),
+          })
+        : await fetch(`/api/cross-pin/${encodeURIComponent(id)}?boardSlug=${encodeURIComponent(slug)}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(String(res.status));
+    } catch {
+      // Revert on failure.
+      btn.setAttribute('data-on', wasOn ? '1' : '0');
+      if (check) check.textContent = wasOn ? '☑' : '☐';
+    } finally {
+      delete btn.dataset.pending;
+    }
+  }
+
+  async function releaseLock(btn) {
+    const id = btn.getAttribute('data-id');
+    if (!id) return;
+    btn.disabled = true;
+    btn.textContent = 'releasing…';
+    try {
+      const res = await fetch(`/api/feature/${encodeURIComponent(id)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ release: true }),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      btn.textContent = '✓ released';
+      // Subtle: don't reload — wait for the user to navigate. The button stays
+      // disabled so it can't be double-fired in this session.
+    } catch {
+      btn.disabled = false;
+      btn.textContent = '⚠ failed';
+    }
+  }
+
+  async function deletePost(btn) {
+    const id = btn.getAttribute('data-id');
+    if (!id) return;
+    if (!confirm('delete this card? this cannot be undone.')) return;
+    btn.disabled = true;
+    btn.textContent = 'deleting…';
+    try {
+      // Send the legacy edit_token if we have one — server accepts either
+      // session-backed ownership or token, whichever proves the post is ours.
+      const headers = { 'content-type': 'application/json' };
+      const token = loadTokens()[id];
+      if (token) headers['x-edit-token'] = token;
+      const res = await fetch(`/api/posts/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers,
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      if (token) {
+        const all = loadTokens(); delete all[id];
+        localStorage.setItem(TOKEN_KEY, JSON.stringify(all));
+      }
+      location.reload();
+    } catch {
+      btn.disabled = false;
+      btn.textContent = '⚠ failed';
+    }
+  }
+
+  // Front pin lives inside the expanded clone (#flipFront). Delegate so the
+  // handler catches the dynamically-added clone without per-render rebinding.
+  front.addEventListener('click', (e) => {
+    const btn = e.target.closest('.pin-front');
+    if (!btn) return;
+    e.stopPropagation();
+    togglePin(btn);
+  });
+  // Backdrop click closes; clicks on the card itself do not. Without the
+  // target check, tapping the comment textarea (or any non-button element on
+  // the back face) bubbles up to the overlay and closes the card mid-typing.
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) closeExpand(); });
+  chooser.addEventListener('click', (e) => { if (e.target === chooser) closeChooser(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { closeExpand(); closeChooser(); }
+  });
+  window.addEventListener('resize', () => { if (overlay.classList.contains('open')) closeExpand(); });
+
+  // Tap-to-top: clicking blank space on the header bar (not a chip) scrolls
+  // the page back to the top. Mirrors the iOS "tap status bar" gesture for
+  // browsers that don't ship that natively.
+  document.querySelector('.header-bar')?.addEventListener('click', (e) => {
+    if (e.target.closest('a, button, summary, input, select, details')) return;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+  // Also accept a tap on the month label specifically, since that's the
+  // largest target and the most obvious "back to start" affordance.
+  document.querySelector('.header-bar .dymo.month')?.addEventListener('click', () => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  // ---------- infinite-scroll loader ----------
+  // SSR sends a small first batch (40 cards). As the user scrolls toward the
+  // bottom we fetch the next batch from /api/feed and render it client-side.
+  // No page reload, no fat initial payload. Sentinel is hidden if there's
+  // nothing more to load (server set data-next-cursor = "").
+  (() => {
+    const feedRoot = document.querySelector('.feed-months');
+    const sentinel = document.getElementById('feedSentinel');
+    if (!feedRoot || !sentinel || !('IntersectionObserver' in window)) return;
+    const sentinelLabel = sentinel.querySelector('.feed-sentinel-label');
+    let loading = false;
+    let done = !feedRoot.getAttribute('data-next-cursor');
+
+    function ptMonthKey(ms) {
+      const fmt = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit',
+      });
+      return fmt.format(new Date(ms)).slice(0, 7);
+    }
+    function monthLabelFor(mk) {
+      const [y, m] = mk.split('-');
+      const utc = Date.UTC(+y, +m - 1, 1);
+      return new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'long', year: 'numeric' })
+        .format(new Date(utc)).toLowerCase();
+    }
+    function ensureMonthSection(mk) {
+      let sec = feedRoot.querySelector(`.feed-month[data-month="${CSS.escape(mk)}"]`);
+      if (sec) return sec.querySelector('.grid');
+      sec = document.createElement('section');
+      sec.className = 'feed-month';
+      sec.setAttribute('data-month', mk);
+      const wrap = document.createElement('div');
+      wrap.className = 'feed-month-label-wrap';
+      const label = document.createElement('span');
+      label.className = 'dymo feed-month-label';
+      label.textContent = monthLabelFor(mk);
+      wrap.appendChild(label);
+      const grid = document.createElement('div');
+      grid.className = 'grid';
+      sec.appendChild(wrap);
+      sec.appendChild(grid);
+      feedRoot.appendChild(sec);
+      return grid;
+    }
+
+    function renderFlyerHtml(p) {
+      const e = escapeHtml;
+      const rot = ((Math.random() - 0.5) * 18).toFixed(2);
+      let inner = '';
+      switch (p.paper) {
+        case 'polaroid': {
+          const bg = p.image
+            ? `background-image:url(${p.image}); background-position: ${p.imagePosition || 'center'};`
+            : '';
+          inner = `<div class="photo" style="${bg}">${p.image ? '' : '[ photo ]'}</div>`
+                + `<div class="caption-front">${e(p.title)}</div>`
+                + (p.date ? `<div class="date-front">${e(p.date)}</div>` : '');
+          break;
+        }
+        case 'postit':
+          inner = `<div>${e(p.title)}</div>${p.date ? `<div class="date-front">${e(p.date)}</div>` : ''}`;
+          break;
+        case 'receipt': {
+          const items = (p.receiptItems || []).map((it) => `<li><span>${e(it.name)}</span><span>${e(it.price)}</span></li>`).join('');
+          inner = `<div class="vendor">${e(p.receiptVendor || p.title)}</div>`
+                + (items ? `<ul>${items}</ul>` : '')
+                + (p.receiptTotal ? `<div class="total"><span>TOTAL</span><span>${e(p.receiptTotal)}</span></div>` : '')
+                + (p.date ? `<div class="meta">${e(p.date)}</div>` : '');
+          break;
+        }
+        case 'business':
+        case 'concert':
+          inner = `<h2>${e(p.title)}</h2>`
+                + (p.body ? `<p class="body">${e(p.body)}</p>` : '')
+                + (p.date ? `<div class="date-front">${e(p.date)}</div>` : '');
+          break;
+        case 'matchbook':
+          inner = `<div class="top">${e(p.where || 'matches')}</div>`
+                + `<h2>${e(p.title)}</h2>`
+                + (p.date ? `<div class="date-front">${e(p.date)}</div>` : '')
+                + `<div class="striker"></div>`;
+          break;
+        case 'ticket':
+          inner = `<div class="stub">ADMIT ONE</div>`
+                + `<h2>${e(p.title)}</h2>`
+                + (p.body ? `<div class="body">${e(p.body)}</div>` : '')
+                + ((p.date || p.where) ? `<div class="meta">${p.date ? `<span>${e(p.date)}</span>` : ''}${(p.date && p.where) ? '<span> · </span>' : ''}${p.where ? `<span>${e(p.where)}</span>` : ''}</div>` : '');
+          break;
+        case 'ribbon':
+          inner = `<div class="ribbon-shape"><h2>${e(p.title)}</h2>`
+                + (p.body ? `<p class="body">${e(p.body)}</p>` : '')
+                + (p.date ? `<div class="date-front">${e(p.date)}</div>` : '')
+                + `</div>`;
+          break;
+        default: // a4, halfsheet, index
+          inner = `<h2>${e(p.title)}</h2>`
+                + (p.body ? `<p class="body">${e(p.body)}</p>` : '')
+                + ((p.date || p.where) ? `<div class="meta">${p.date ? `<div>${e(p.date)}</div>` : ''}${p.where ? `<div>@ ${e(p.where)}</div>` : ''}</div>` : '');
+      }
+      const pinLabel = p.featured ? 'unpin from board' : 'pin to board';
+      const pinClass = p.featured ? 'pin-front pin-btn' : 'pin-front pin-btn pin-unfeatured';
+      const pinIcon = p.featured ? '📍' : '📌';
+      return `<article class="flyer paper-${e(p.paper)}" data-pin="${e(p.pin || '')}" data-id="${e(p.id)}" data-color="${e(p.color || '')}" style="--rot:${rot}deg;">`
+           + inner
+           + `<button class="${pinClass}" data-id="${e(p.id)}" data-featured="${p.featured ? 1 : 0}" aria-label="${pinLabel}" title="${pinLabel}">${pinIcon}</button>`
+           + `</article>`;
+    }
+
+    function appendBatch(newPosts) {
+      for (const p of newPosts) {
+        byId[p.id] = p;
+        posts.push(p);
+        const eff = p.startAt ?? new Date(p.postedAt).getTime();
+        const mk = ptMonthKey(eff);
+        const grid = ensureMonthSection(mk);
+        const cell = document.createElement('div');
+        cell.className = 'flyer-cell';
+        cell.innerHTML = renderFlyerHtml(p);
+        grid.appendChild(cell);
+      }
+    }
+
+    async function loadMore() {
+      if (loading || done) return;
+      const cursor = feedRoot.getAttribute('data-next-cursor');
+      if (!cursor) { done = true; sentinel.hidden = true; return; }
+      loading = true;
+      if (sentinelLabel) sentinelLabel.textContent = 'loading more…';
+      try {
+        const dir = feedRoot.getAttribute('data-direction') || 'upcoming';
+        const param = dir === 'past' ? 'before' : 'after';
+        // Preserve every active filter (source + search) so paginated batches
+        // get the same filtering as the SSR'd first batch.
+        const cur = new URL(window.location.href).searchParams;
+        const extra = ['source', 'q', 'qTitle', 'qWhere', 'paper', 'tag']
+          .map((k) => cur.get(k) ? `&${k}=${encodeURIComponent(cur.get(k))}` : '')
+          .join('');
+        const res = await fetch(`/api/feed?direction=${dir}&${param}=${encodeURIComponent(cursor)}&limit=30${extra}`, {
+          headers: { accept: 'application/json' },
+        });
+        if (!res.ok) throw new Error('feed http ' + res.status);
+        const data = await res.json();
+        appendBatch(data.posts || []);
+        if (data.nextCursor == null) {
+          done = true;
+          sentinel.hidden = true;
+        } else {
+          feedRoot.setAttribute('data-next-cursor', String(data.nextCursor));
+        }
+      } catch (err) {
+        if (sentinelLabel) sentinelLabel.textContent = "⚠ couldn't load more — scroll to retry";
+      } finally {
+        loading = false;
+      }
+    }
+
+    const obs = new IntersectionObserver((entries) => {
+      if (entries.some((x) => x.isIntersecting)) loadMore();
+    }, { rootMargin: '600px 0px' });
+    obs.observe(sentinel);
+  })();
+</script>
+
+<script>
+  import '../scripts/mention-autocomplete.ts';
+</script>

@@ -1,0 +1,57 @@
+---
+/**
+ * /t/<tag> — every post carrying this tag, across all months.
+ *
+ * Tags can be neighborhoods (mission, castro), topics (lowrider, drag), or
+ * any user-supplied label. They are written at post-creation time by both
+ * the bot promoter and the /api/posts endpoint. No auth required — same
+ * public-read model as the rest of the board.
+ */
+import Base from '../../layouts/Base.astro';
+import Board from '../../components/Board.astro';
+import { listPosts, listSources } from '../../lib/posts.ts';
+import { thisMonthKey, fullLabel, monthHref, shiftMonths, shortLabel } from '../../lib/months.ts';
+import { normalizeTag, isNeighborhoodTag } from '../../lib/tags.ts';
+
+const raw = Astro.params.tag ?? '';
+const requested = raw.split('+').map((s) => normalizeTag(s)).filter((t): t is string => !!t);
+if (!requested.length) return Astro.redirect('/', 302);
+const tags = [...new Set(requested)];
+const canonical = tags.join('+');
+if (canonical !== raw) return Astro.redirect(`/t/${canonical}`, 302);
+const tag = tags[0];
+
+const url = new URL(Astro.request.url);
+const sourceFilter = url.searchParams.get('source') ?? undefined;
+const q = url.searchParams.get('q') ?? '';
+
+const posts = await listPosts(Astro.locals, {
+  tagsAll: tags,
+  source: sourceFilter,
+  q: q || undefined,
+});
+const allSources = await listSources(Astro.locals);
+const hasBot = allSources.some((s) => s.startsWith('bot:'));
+const filterChips = [
+  { label: 'all', value: null },
+  ...(allSources.includes('manual') ? [{ label: 'originals', value: 'manual' }] : []),
+  ...(hasBot ? [{ label: 'bot', value: 'bot' }] : []),
+];
+
+const monthKey = thisMonthKey();
+const monthLabel = tags.length === 1
+  ? `#${tag} · ${isNeighborhoodTag(tag) ? 'neighborhood' : 'topic'}`
+  : tags.map((t) => `#${t}`).join(' + ');
+const prev = { href: '/', label: 'board' };
+---
+<Base title={`Pinboard · ${tags.map((t) => '#' + t).join(' + ')}`}>
+  <Board
+    posts={posts}
+    monthKey={monthKey}
+    monthLabel={monthLabel}
+    prev={prev}
+    filterChips={filterChips}
+    sourceFilter={sourceFilter}
+    q={q}
+  />
+</Base>

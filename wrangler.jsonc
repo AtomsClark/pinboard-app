@@ -1,0 +1,53 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "pinboard",
+	"compatibility_date": "2025-01-01",
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	"main": "./worker.js",
+	"assets": {
+		"directory": "./dist",
+		"binding": "ASSETS"
+	},
+	// Single D1 binding. The code reads from `env.DB`; in production this is
+	// the real `pinboard` database, in local dev miniflare emulates D1 backed
+	// by .wrangler/state/v3/d1/ files (preview_database_id keeps that path
+	// stable across machines).
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "pinboard",
+			"database_id": "<your-d1-database-id>",
+			"preview_database_id": "DB",
+			"migrations_dir": "./migrations"
+		}
+	],
+	"observability": {
+		"enabled": true
+	},
+	// R2 bucket for uploaded card images. Currently commented out — enable R2
+	// in the Cloudflare dashboard, then `npx wrangler r2 bucket create
+	// pinboard-images` and uncomment. `/api/upload-image` gracefully falls back
+	// to the existing base64-in-D1 path until the binding exists.
+	// "r2_buckets": [
+	// 	{
+	// 		"binding": "IMAGES",
+	// 		"bucket_name": "pinboard-images"
+	// 	}
+	// ],
+	// Cron Trigger — fires worker.js scheduled() every 2 hours, which dispatches
+	// an internal POST /api/ingest carrying INGEST_SECRET.
+	"triggers": {
+		"crons": [
+			"7 */2 * * *"
+		]
+	},
+	"r2_buckets": [
+		{
+			"bucket_name": "pinboard-images",
+			"binding": "pinboard_images",
+			"remote": true
+		}
+	]
+}

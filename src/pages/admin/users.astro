@@ -1,0 +1,154 @@
+---
+import Base from '../../layouts/Base.astro';
+import BackToFeed from '../../components/BackToFeed.astro';
+import NavMenu from '../../components/NavMenu.astro';
+import { createInvite } from '../../lib/auth.ts';
+
+const user = Astro.locals.user;
+if (!user || user.role !== 'admin') return new Response('not found', { status: 404 });
+const db = Astro.locals.runtime?.env?.DB;
+
+let notice = '';
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const action = String(form.get('action') ?? '');
+  if (action === 'invite-from-request') {
+    const reqId = String(form.get('req_id') ?? '');
+    const row = await db.prepare(`SELECT email FROM access_requests WHERE id = ?`).bind(reqId).first<{ email: string }>();
+    if (row) {
+      const inv = await createInvite(db, {
+        issuedBy: user.id, kind: 'single', label: `from request: ${row.email}`, maxUses: 1,
+      });
+      await db.prepare(
+        `UPDATE access_requests SET status = 'invited', handled_at = ?, handled_by = ?, invite_code = ? WHERE id = ?`,
+      ).bind(Date.now(), user.id, inv.code, reqId).run();
+      notice = `invite ${inv.code} created for ${row.email}`;
+    }
+  } else if (action === 'deny-request') {
+    const reqId = String(form.get('req_id') ?? '');
+    await db.prepare(
+      `UPDATE access_requests SET status = 'denied', handled_at = ?, handled_by = ? WHERE id = ?`,
+    ).bind(Date.now(), user.id, reqId).run();
+    notice = 'request denied';
+  } else if (action === 'delete-user') {
+    const uid = String(form.get('user_id') ?? '');
+    if (uid && uid !== user.id) {
+      await db.prepare(`DELETE FROM users WHERE id = ?`).bind(uid).run();
+      notice = 'user deleted (cascade removed their sessions and ownership records)';
+    }
+  } else if (action === 'demote') {
+    const uid = String(form.get('user_id') ?? '');
+    if (uid && uid !== user.id) {
+      await db.prepare(`UPDATE users SET role = 'user' WHERE id = ?`).bind(uid).run();
+      notice = 'demoted to user';
+    }
+  }
+}
+
+const requests = await db.prepare(
+  `SELECT * FROM access_requests WHERE status = 'pending' ORDER BY created_at DESC`,
+).all<{ id: string; email: string; note: string | null; created_at: number; user_agent: string | null }>();
+
+const users = await db.prepare(
+  `SELECT u.id, u.email, u.username, u.display_name, u.role, u.created_at, u.last_login_at,
+          (SELECT COUNT(*) FROM posts p WHERE p.created_by = u.id) AS posts
+     FROM users u ORDER BY u.created_at DESC`,
+).all<{ id: string; email: string; username: string | null; display_name: string | null; role: string; created_at: number; last_login_at: number | null; posts: number }>();
+
+const historicRequests = await db.prepare(
+  `SELECT id, email, status, handled_at, invite_code
+     FROM access_requests WHERE status != 'pending'
+     ORDER BY handled_at DESC LIMIT 20`,
+).all<{ id: string; email: string; status: string; handled_at: number; invite_code: string | null }>();
+
+function fmt(ms: number | null) { return ms ? new Date(ms).toLocaleString() : '—'; }
+---
+<Base title="admin · users · Pinboard">
+  <BackToFeed />
+  <NavMenu />
+  <main class="auth-shell">
+    <h1 class="auth-title">admin · users</h1>
+    {notice && <p class="auth-msg" style="color:#b8e6b8">{notice}</p>}
+
+    <div class="auth-card">
+      <p class="auth-sub" style="opacity:.85">pending access requests ({(requests.results ?? []).length})</p>
+      {(requests.results ?? []).length === 0 ? (
+        <p class="auth-sub-msg">no pending requests.</p>
+      ) : (
+        <ul class="auth-list">
+          {(requests.results ?? []).map((r) => (
+            <li>
+              <div>
+                <div><strong>{r.email}</strong> <span class="muted">· {fmt(r.created_at)}</span></div>
+                {r.note && <div class="muted">"{r.note}"</div>}
+              </div>
+              <div class="auth-link-row">
+                <form method="post" style="display:inline">
+                  <input type="hidden" name="action" value="invite-from-request" />
+                  <input type="hidden" name="req_id" value={r.id} />
+                  <button type="submit" class="auth-btn">create invite</button>
+                </form>
+                <form method="post" style="display:inline">
+                  <input type="hidden" name="action" value="deny-request" />
+                  <input type="hidden" name="req_id" value={r.id} />
+                  <button type="submit" class="auth-btn">deny</button>
+                </form>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+
+    <div class="auth-card">
+      <p class="auth-sub" style="opacity:.85">users ({(users.results ?? []).length})</p>
+      <ul class="auth-list">
+        {(users.results ?? []).map((u) => (
+          <li>
+            <div>
+              <div>
+                <strong>{u.username ? `@${u.username}` : '(no username)'}</strong>
+                <span class="muted"> · {u.email} · {u.role} · {u.posts} posts</span>
+              </div>
+              <div class="muted">joined {fmt(u.created_at)} · last login {fmt(u.last_login_at)}</div>
+            </div>
+            {u.id !== user.id && (
+              <div class="auth-link-row">
+                {u.role === 'admin' && (
+                  <form method="post" style="display:inline">
+                    <input type="hidden" name="action" value="demote" />
+                    <input type="hidden" name="user_id" value={u.id} />
+                    <button type="submit" class="auth-btn">demote</button>
+                  </form>
+                )}
+                <form method="post" style="display:inline" onsubmit="return confirm('delete this user and all their posts? this cannot be undone.')">
+                  <input type="hidden" name="action" value="delete-user" />
+                  <input type="hidden" name="user_id" value={u.id} />
+                  <button type="submit" class="auth-btn">delete</button>
+                </form>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+
+    {(historicRequests.results ?? []).length > 0 && (
+      <details class="auth-card">
+        <summary>recent handled requests</summary>
+        <ul class="auth-list">
+          {(historicRequests.results ?? []).map((r) => (
+            <li>
+              <div>
+                {r.email} · {r.status} · {fmt(r.handled_at)}
+                {r.invite_code && <span class="muted"> · code <code>{r.invite_code}</code></span>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </details>
+    )}
+
+    <p class="auth-foot"><a href="/account">← account</a> · <a href="/admin/invite">manage invites</a> · <a href="/">wall</a></p>
+  </main>
+</Base>

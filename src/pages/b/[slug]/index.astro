@@ -1,0 +1,122 @@
+---
+import Base from '../../../layouts/Base.astro';
+import Board from '../../../components/Board.astro';
+import { listPosts, listSources } from '../../../lib/posts.ts';
+import { thisMonthKey, shiftMonths, fullLabel, shortLabel } from '../../../lib/months.ts';
+import { findBoard, userCanRead, userCanManage, ensurePersonalBoard } from '../../../lib/boards.ts';
+import BoardNotFound from '../../../components/BoardNotFound.astro';
+
+const slug = Astro.params.slug ?? '';
+const user = Astro.locals.user;
+if (!user) return Astro.redirect(`/login?next=${encodeURIComponent(`/b/${slug}`)}`);
+
+const db = Astro.locals.runtime?.env?.DB;
+let board = await findBoard(db, slug);
+// Self-heal: a member visiting their own board before it was backfilled.
+if (!board && user.username && slug === user.username) {
+  await ensurePersonalBoard(db, { id: user.id, username: user.username });
+  board = await findBoard(db, slug);
+}
+let problem: 'missing' | 'forbidden' | null = null;
+if (!board) problem = 'missing';
+else if (!(await userCanRead(db, slug, user.id))) problem = 'forbidden';
+if (problem) Astro.response.status = problem === 'missing' ? 404 : 403;
+
+let posts: any[] = [];
+let monthKey = '';
+let monthLabel = '';
+let filterChips: { label: string; value: string | null }[] = [];
+let sourceFilter: string | undefined;
+let q = '', paperFilter = '', tagFilter = '';
+let prev: { href: string; label: string } | undefined;
+let next: { href: string; label: string } | undefined;
+let canShare = false;
+
+if (!problem && board) {
+  const isCollection = board.kind !== 'public';
+  canShare = isCollection && await userCanManage(db, slug, user.id);
+
+  const url = new URL(Astro.request.url);
+  q = url.searchParams.get('q') ?? '';
+  sourceFilter = url.searchParams.get('source') ?? undefined;
+  paperFilter = url.searchParams.get('paper') ?? '';
+  tagFilter = url.searchParams.get('tag') ?? '';
+  const tagsAll = tagFilter.split(/[+,\s]+/).map((s) => s.toLowerCase().replace(/[^a-z0-9-]/g, '')).filter(Boolean);
+  const isSearching = !!(q || paperFilter || tagsAll.length);
+
+  if (isCollection) {
+    monthKey = thisMonthKey(); // stable key for the client grid; no month nav
+    monthLabel = board.name;
+    posts = await listPosts(Astro.locals, {
+      boardSlug: slug,
+      collection: true,
+      source: sourceFilter,
+      q: q || undefined,
+      paper: paperFilter || undefined,
+      tagsAll: tagsAll.length ? tagsAll : undefined,
+    });
+    // No month nav for collections; prev/next stay undefined.
+  } else {
+    monthKey = thisMonthKey();
+    monthLabel = `${board.name} · ${fullLabel(monthKey)}`;
+    posts = await listPosts(Astro.locals, {
+      boardSlug: slug,
+      monthKey: isSearching ? undefined : monthKey,
+      source: sourceFilter,
+      featuredOnly: !isSearching,
+      q: q || undefined,
+      paper: paperFilter || undefined,
+      tagsAll: tagsAll.length ? tagsAll : undefined,
+    });
+    const prevKey = shiftMonths(monthKey, -1);
+    const nextKey = shiftMonths(monthKey, 1);
+    prev = { href: `/b/${slug}/m/${prevKey}`, label: shortLabel(prevKey) };
+    next = { href: `/b/${slug}/m/${nextKey}`, label: shortLabel(nextKey) };
+  }
+
+  const allSources = await listSources(Astro.locals);
+  const hasBot = allSources.some((s) => s.startsWith('bot:'));
+  filterChips = [
+    { label: 'all', value: null },
+    ...(allSources.includes('manual') ? [{ label: 'originals', value: 'manual' }] : []),
+    ...(hasBot ? [{ label: 'bot', value: 'bot' }] : []),
+  ];
+}
+---
+<Base title={problem ? 'board · pinboard' : `${board!.name} · pinboard`}>
+  {problem ? (
+    <BoardNotFound kind={problem} />
+  ) : (
+    <Board posts={posts} monthKey={monthKey} monthLabel={monthLabel} prev={prev} next={next}
+           filterChips={filterChips} sourceFilter={sourceFilter}
+           q={q} paperFilter={paperFilter} tagFilter={tagFilter} />
+  )}
+  {!problem && canShare && (
+    <>
+    <button type="button" id="share-board-btn" class="share-board-btn" data-slug={slug}>🔗 share board</button>
+    <script is:inline>
+      document.getElementById('share-board-btn')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        if (btn.dataset.busy) return;
+        btn.dataset.busy = '1';
+        const label = btn.textContent;
+        btn.textContent = 'minting…';
+        try {
+          const res = await fetch(`/api/board-share/${encodeURIComponent(btn.dataset.slug)}`, {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+          });
+          if (!res.ok) throw new Error(String(res.status));
+          const { url } = await res.json();
+          try { await navigator.clipboard.writeText(url); btn.textContent = '✓ link copied'; }
+          catch { window.prompt('Copy this share link:', url); btn.textContent = label; }
+        } catch {
+          btn.textContent = '⚠ failed';
+        } finally {
+          delete btn.dataset.busy;
+          setTimeout(() => { btn.textContent = label; }, 2000);
+        }
+      });
+    </script>
+    </>
+  )}
+</Base>

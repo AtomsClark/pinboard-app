@@ -1,0 +1,40 @@
+---
+/**
+ * /sb/<token> — public, read-only board preview reached via an unguessable
+ * share token. Renders the board's collection as static Flyer cards with OG
+ * tags. No comments, RSVP, author identity, or save controls — anon-safe, like
+ * the /p/<id> anonymous path. No interactive scripts are loaded.
+ */
+import Base from '../../layouts/Base.astro';
+import Flyer from '../../components/Flyer.astro';
+import { findBoardByShareToken } from '../../lib/boards.ts';
+import { listPosts } from '../../lib/posts.ts';
+import { reactionCounts } from '../../lib/social.ts';
+
+const token = Astro.params.token ?? '';
+const db = Astro.locals.runtime?.env?.DB;
+const board = db ? await findBoardByShareToken(db, token) : null;
+if (!board) return new Response('not found', { status: 404 });
+
+const posts = await listPosts(Astro.locals, { boardSlug: board.slug, collection: true });
+const tallyMap = db ? await reactionCounts(db, posts.map((p) => p.id)) : new Map();
+const ogImage = posts.find((p) => p.image)?.image ?? undefined;
+const ogDescription = `${posts.length} pinned ${posts.length === 1 ? 'event' : 'events'} on ${board.name}`;
+---
+<Base title={`${board.name} · pinboard`} ogTitle={board.name} ogDescription={ogDescription} ogImage={ogImage}>
+  <main class="sb-page">
+    <h1 class="sb-title">{board.name}</h1>
+    <p class="sb-sub">a shared board on pinboard.club · <a href="/">what's happening ›</a></p>
+    {posts.length === 0 ? (
+      <p class="sb-empty">nothing pinned here yet.</p>
+    ) : (
+      <div class="sb-grid">
+        {posts.map((p) => (
+          <div class="flyer-cell">
+            <Flyer post={p} rotation={0} reactions={tallyMap.get(p.id) ?? []} />
+          </div>
+        ))}
+      </div>
+    )}
+  </main>
+</Base>

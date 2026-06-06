@@ -1,0 +1,319 @@
+---
+import Base from '../layouts/Base.astro';
+import BackToFeed from '../components/BackToFeed.astro';
+import NavMenu from '../components/NavMenu.astro';
+const user = Astro.locals.user;
+---
+<Base title="faq · pinboard">
+  <BackToFeed />
+  <NavMenu />
+  <main class="faq-shell">
+    <header class="faq-header">
+      <h1>pinboard · faq</h1>
+      <p>an invite-only corkboard for sf events. things people ask.</p>
+    </header>
+
+    <section class="faq-item">
+      <h2>what is this?</h2>
+      <p>
+        a shared bulletin board for things happening around san francisco. some cards are posted by people you know;
+        most are scraped automatically from sources like funcheap, datasf, 19hz, our415 (sfpl + rec&amp;park), seatgeek,
+        and a hand-maintained list of annual sf tentpoles (pride, folsom, outside lands, hardly strictly, lunar new
+        year, etc.).
+      </p>
+      <p>
+        the front page (<a href="/">pinboard.club</a>) shows <em>what's happening</em> — today and what's coming up,
+        scrolling down advances into the future. the <strong>‹ what happened</strong> chip in the top-left flips you
+        to the archive (most-recent-past at top, scroll down for older).
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>what's the difference between what's happening, what happened, and the back room?</h2>
+      <ul>
+        <li><strong>what's happening</strong> — the curated front page. only cards someone has pinned 📌, plus all the
+          hand-maintained sf tentpoles, plus your own posts within the last week. today at top, future scrolling down.</li>
+        <li><strong>what happened</strong> — same shape but past-only. every bot-ingested event is visible here, pinned
+          or not, so the history isn't gutted just because nobody pushpinned it at the time.</li>
+        <li><strong>back room</strong> — month-at-a-time view of everything the bots ingested for that month, plus
+          unpinned manual posts. find it in the hamburger under <em>boards ▾ → back room</em>. this is where you
+          go to pin stuff onto <em>what's happening</em>.</li>
+      </ul>
+    </section>
+
+    <section class="faq-item">
+      <h2>do my posts disappear once the event is over?</h2>
+      <p>
+        manual cards stick around on <em>what's happening</em> for a week past their event date — so a concert photo
+        posted yesterday doesn't vanish overnight. bot-ingested events disappear off the front the day after they
+        happen, but they're still findable under <em>‹ what happened</em>.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>can i make a card that repeats?</h2>
+      <p>
+        yes. the composer (<em>+ post</em>) has a <em>repeats</em> picker with daily / weekly / every 2–4 weeks /
+        monthly / yearly / <strong>permanent</strong>. recurring cards always sit on <em>what's happening</em> until
+        you give them an end date — good for weekly markets, monthly meetups, or wall pins you want to keep visible.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>i got an invite link — what do i do?</h2>
+      <ol>
+        <li>click the link.</li>
+        <li>enter your email. an invite code is pre-filled from the link.</li>
+        <li>check your email for a one-time sign-in link (good for 30 minutes).</li>
+        <li>pick a username on first sign-in. you're in.</li>
+      </ol>
+      <p>no passwords ever. every future sign-in is the same email magic link.</p>
+    </section>
+
+    <section class="faq-item">
+      <h2>how do i sign in if i already have an account?</h2>
+      <p>
+        go to <a href="/login">/login</a>, enter your email, leave the invite field blank. we email you a link.
+        click it. you're in for 60 days on that device.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>how do i post a card?</h2>
+      <p>
+        click <em>+ post</em> in the hamburger (top right of any page). you get a paper picker, color picker, pin
+        picker, and fields that adapt per paper type. there's a live preview on desktop and an edit/preview tab toggle
+        on mobile.
+      </p>
+      <p>
+        you can paste a link (partiful, luma, eventbrite, any page with og tags) into the <em>import from a link</em>
+        field and it'll pre-fill the card from the page's metadata.
+      </p>
+      <p>
+        new posts land in the back room by default. tick the "pin to wall" box (or hit 📌 on the back of the card
+        after posting) to put it on <em>what's happening</em>.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>how do i edit or delete my own post?</h2>
+      <p>
+        flip the card (click to expand, click again to flip). on cards you posted you'll see ✎ edit and 🗑 delete on
+        the back. ownership is tied to your account, so it works from any device you're signed in on.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>what are the #tags on the back of cards?</h2>
+      <p>
+        tags pull together cards by neighborhood (mission, castro, sunset, …) or topic (lowrider, drag, market,
+        festival, comedy, …). click any chip to see every card carrying that tag, across all months.
+      </p>
+      <p>
+        you can combine tags with <code>+</code>: <code>/t/mission+drag</code> shows only cards that have both.
+        the composer accepts custom tags too.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>can i search?</h2>
+      <p>
+        yes — open the hamburger, click <em>⌕ search</em>. keyword goes across title / body / venue / date. advanced
+        gives you title-only, venue-only, paper type, date range, and tag filters. search works on <em>what's
+        happening</em>, <em>what happened</em>, and the back room.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>how do i subscribe to events in my calendar?</h2>
+      <p>
+        each user has a private calendar feed at <code>/calendars/u/&lt;your-token&gt;.ics</code>. find the link
+        on your <a href="/account">account page</a>. <strong>don't paste the url into a browser</strong> — that just
+        downloads a snapshot. instead:
+      </p>
+      <ul>
+        <li><strong>macos calendar:</strong> file → new calendar subscription → paste the url.</li>
+        <li><strong>google calendar:</strong> left sidebar → "other calendars" → <code>+</code> → from url → paste.</li>
+        <li><strong>ios:</strong> settings → calendar → accounts → add account → other → add subscribed calendar.</li>
+      </ul>
+      <p>
+        the calendar app polls the url on its own schedule (usually hourly). new events show up automatically.
+        if you ever need to revoke the link, regenerate the token on <a href="/account">/account</a>.
+      </p>
+      <p>
+        what shows up in your feed: every card you've RSVPed to, plus anything saved to your personal board.
+        if you haven't engaged yet, you'll get the full upcoming-events list as a starter.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>can i add a single event to my calendar without subscribing to the feed?</h2>
+      <p>
+        yes — flip any bot-ingested card and click "📅 add to calendar". that downloads a one-shot <code>.ics</code>
+        for just that event.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>what's pinning?</h2>
+      <p>
+        the bots ingest a lot. only pinned cards show up on <em>what's happening</em>. the rest sit in the back
+        room. pin / unpin any card from its back with the 📌 / 📍 button (or the small pin icon in the corner of an
+        expanded card). your pins stick — a future bot run won't override them.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>how do i invite a friend?</h2>
+      <p>
+        only adams (the platform admin) can mint platform invites. if you'd like to bring someone in, fill out the
+        "request access" form on <a href="/login">/login</a> with their info, or message adams directly. they'll get
+        a sign-in link for the address you provide.
+      </p>
+      <p>
+        what you <em>can</em> do is add an existing Pinboard user to a board you own (see the boards section below).
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>what's a board? what's a personal board? what's a group board?</h2>
+      <p>
+        the <em>public</em> board is the front page — every invited user sees it. it's where the bots post and where
+        most cards live.
+      </p>
+      <p>
+        when you sign up you also get a <em>personal</em> board at <code>/b/&lt;your-username&gt;</code>. anything you
+        pin to the wall (or RSVP to) automatically also shows up there. it's your private "things i care about" view.
+        nobody else can see it.
+      </p>
+      <p>
+        you can also create <em>group</em> boards for a specific circle of friends. visit
+        <a href="/account/boards">/account/boards</a> to create one. you can rename it, write a description, and add
+        people by typing their pinboard username (they have to already be on the platform). delete from the same
+        manage page.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>how do i RSVP to a card?</h2>
+      <p>
+        flip any card and click the <code>+going</code> button on the back. you'll see a count of who else is going,
+        plus a row of small circle <strong>stamps</strong> at the bottom — one per attendee, each linking to their
+        personal board. when a card crosses 5 RSVPs it gets a red <strong>HOT</strong> stamp; at 10+ it gets a gold
+        <strong>GOING BIG</strong> seal.
+      </p>
+      <p>
+        RSVPing also auto-saves the card to your personal board AND puts it in your calendar feed. tap going again
+        to un-RSVP — useful for recurring or permanent cards where you might come and go.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>what's my stamp?</h2>
+      <p>
+        every member gets a small circle "stamp" — a profile picture, basically — that appears on the back of every
+        card you RSVP to. think of it as signing a guestbook: the row of stamps on a card's back tells you who else
+        is showing up.
+      </p>
+      <p>
+        when you join, we generate a unique geometric pattern as your default stamp. you can upload your own any
+        time from <a href="/account">@account</a> → <em>your stamp</em>. square photos, doodles, or hand-designed
+        stamps all work — we crop to a circle automatically.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>who else is on the board?</h2>
+      <p>
+        see everyone at <a href="/members">/members</a>. each member's name links to their personal board.
+        pinboard is invite-only, so the list is small on purpose.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>do i need a password?</h2>
+      <p>
+        no. pinboard uses <strong>magic-link sign in</strong>: you enter your email, we send you a one-time link, you
+        tap it. sessions last 60 days on the device you signed in from. no passwords to remember or lose. if you
+        ever lose the link, just request another one.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>can an event last more than one day?</h2>
+      <p>
+        yes. on the composer there's a date+time block — leave the <em>end date</em> blank for a same-day event, or
+        fill it in for a multi-day run (a festival, a residency, a week-long art install). the card stays on the
+        wall until the end date passes. for things that run forever or have no real end, use the <em>repeats</em>
+        dropdown and pick <code>permanent</code>. recurring/permanent cards always show up in <em>what's happening</em>
+        with a single set of RSVPs that members can toggle on and off as life happens.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>how do comments work?</h2>
+      <p>
+        flip any card → there's a comment field at the bottom. anything you write is visible to every invited
+        user. you can delete your own comments; the platform admin can delete anyone's.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>who can see my posts?</h2>
+      <p>
+        every invited user. posts always live on the public board unless you cross-pin them to a group board.
+        treat anything you post as visible to everyone on the platform — though only invited users can reach the
+        site at all.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>what's the "classic board" link on my account page?</h2>
+      <p>
+        a deprecated month-at-a-time curated view that the front page used to be. kept around as a fallback in case
+        you want to browse one month at a time. day-to-day, the continuous feed at <a href="/">/</a> is what you
+        want.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>can i pin pinboard to my phone home screen?</h2>
+      <p>
+        yes — it'll launch full-screen with the pushpin app icon and act like an installed app.
+      </p>
+      <ul>
+        <li><strong>ios safari:</strong> tap the share button → "add to home screen" → done. it'll show up as
+          <em>Pinboard</em> with the red-pushpin icon.</li>
+        <li><strong>android chrome:</strong> tap the ⋮ menu → "install app" (or "add to home screen").</li>
+      </ul>
+      <p>
+        launching from the icon hides the browser address bar so it feels more like an app. you stay
+        signed in across launches.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>i'm on a phone and it looks weird</h2>
+      <p>
+        the cards reflow to a single column below ~720px. the composer collapses to an edit/preview tab toggle
+        below ~820px. if anything looks broken, ping adams — screenshots help.
+      </p>
+    </section>
+
+    <section class="faq-item">
+      <h2>something looks broken / i have an idea</h2>
+      <p>
+        ping adams directly. this is a small enough project that "i found a bug" or "what if it did X" usually
+        gets a same-day reply.
+      </p>
+    </section>
+
+    <p class="faq-foot">
+      {user ? (
+        <><a href="/">‹ what's happening</a> · <a href="/account">account</a></>
+      ) : (
+        <><a href="/">‹ what's happening</a> · <a href="/login">sign in</a></>
+      )}
+    </p>
+  </main>
+</Base>

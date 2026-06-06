@@ -1,0 +1,78 @@
+---
+import Base from '../../../../layouts/Base.astro';
+import Board from '../../../../components/Board.astro';
+import { listPosts } from '../../../../lib/posts.ts';
+import {
+  thisMonthKey, shiftMonths, fullLabel, shortLabel, parseMonthKey, isMonthInBounds,
+} from '../../../../lib/months.ts';
+import { findBoard, userCanRead, ensurePersonalBoard } from '../../../../lib/boards.ts';
+import BoardNotFound from '../../../../components/BoardNotFound.astro';
+
+const slug = Astro.params.slug ?? '';
+const monthParam = Astro.params.month ?? '';
+const user = Astro.locals.user;
+if (!user) return Astro.redirect(`/login?next=${encodeURIComponent(`/b/${slug}/m/${monthParam}`)}`);
+
+if (!parseMonthKey(monthParam) || !isMonthInBounds(monthParam)) {
+  return new Response('not found', { status: 404 });
+}
+if (monthParam === thisMonthKey()) return Astro.redirect(`/b/${slug}`);
+
+const db = Astro.locals.runtime?.env?.DB;
+let board = await findBoard(db, slug);
+// Self-heal: a member visiting their own board before it was backfilled.
+if (!board && user.username && slug === user.username) {
+  await ensurePersonalBoard(db, { id: user.id, username: user.username });
+  board = await findBoard(db, slug);
+}
+let problem: 'missing' | 'forbidden' | null = null;
+if (!board) problem = 'missing';
+else if (!(await userCanRead(db, slug, user.id))) problem = 'forbidden';
+if (problem) Astro.response.status = problem === 'missing' ? 404 : 403;
+// Collection boards (personal/group) have no month nav — send to the board page.
+if (!problem && board && board.kind !== 'public') {
+  return Astro.redirect(`/b/${slug}`);
+}
+
+let monthLabel = '';
+let posts: any[] = [];
+let q = '', paperFilter = '', tagFilter = '';
+let prev: { href: string; label: string } | undefined;
+let next: { href: string; label: string } | undefined;
+
+if (!problem && board) {
+  monthLabel = `${board.name} · ${fullLabel(monthParam)}`;
+
+  const url = new URL(Astro.request.url);
+  q = url.searchParams.get('q') ?? '';
+  paperFilter = url.searchParams.get('paper') ?? '';
+  tagFilter = url.searchParams.get('tag') ?? '';
+  const tagsAll = tagFilter.split(/[+,\s]+/).map((s) => s.toLowerCase().replace(/[^a-z0-9-]/g, '')).filter(Boolean);
+  const isSearching = !!(q || paperFilter || tagsAll.length);
+
+  posts = await listPosts(Astro.locals, {
+    boardSlug: slug,
+    monthKey: isSearching ? undefined : monthParam,
+    featuredOnly: !isSearching,
+    q: q || undefined,
+    paper: paperFilter || undefined,
+    tagsAll: tagsAll.length ? tagsAll : undefined,
+  });
+
+  const prevKey = shiftMonths(monthParam, -1);
+  const nextKey = shiftMonths(monthParam, 1);
+  prev = isMonthInBounds(prevKey) ? { href: `/b/${slug}/m/${prevKey}`, label: shortLabel(prevKey) } : undefined;
+  next = isMonthInBounds(nextKey)
+    ? { href: nextKey === thisMonthKey() ? `/b/${slug}` : `/b/${slug}/m/${nextKey}`, label: shortLabel(nextKey) }
+    : undefined;
+}
+---
+<Base title={problem ? 'board · pinboard' : `${board!.name} · ${fullLabel(monthParam)}`}>
+  {problem ? (
+    <BoardNotFound kind={problem} />
+  ) : (
+    <Board posts={posts} monthKey={monthParam} monthLabel={monthLabel} prev={prev} next={next}
+           filterChips={[{ label: 'all', value: null }]}
+           q={q} paperFilter={paperFilter} tagFilter={tagFilter} />
+  )}
+</Base>

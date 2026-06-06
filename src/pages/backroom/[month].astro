@@ -1,0 +1,98 @@
+---
+/**
+ * /backroom/<YYYY-MM> — every post for one month, including unfeatured bot
+ * ingest and unpinned manual posts. Same Board renderer as the curated home
+ * page, but listPosts is called WITHOUT featuredOnly. The pin-to-board action
+ * on the card back is the bridge from this view to the curated board out
+ * front. Naming inspired by the back room of a community center where
+ * unsorted notices pile up before they get tacked to the wall.
+ */
+import Base from '../../layouts/Base.astro';
+import Board from '../../components/Board.astro';
+import { listPosts, listSources } from '../../lib/posts.ts';
+import {
+  shiftMonths,
+  fullLabel,
+  shortLabel,
+  parseMonthKey,
+  thisMonthKey,
+  isMonthInBounds,
+} from '../../lib/months.ts';
+
+const monthParam = Astro.params.month ?? '';
+if (!parseMonthKey(monthParam)) {
+  return Astro.redirect(`/backroom/${thisMonthKey()}`, 302);
+}
+if (!isMonthInBounds(monthParam)) {
+  return new Response('not found', { status: 404 });
+}
+
+const monthLabel = fullLabel(monthParam);
+
+const url = new URL(Astro.request.url);
+const sourceFilter = url.searchParams.get('source') ?? undefined;
+const q = url.searchParams.get('q') ?? '';
+const qTitle = url.searchParams.get('qTitle') ?? '';
+const qWhere = url.searchParams.get('qWhere') ?? '';
+const dateFrom = url.searchParams.get('dateFrom') ?? '';
+const dateTo = url.searchParams.get('dateTo') ?? '';
+const paperFilter = url.searchParams.get('paper') ?? '';
+const tagFilter = url.searchParams.get('tag') ?? '';
+const tagsAll = tagFilter.split(/[+,\s]+/).map((s) => s.toLowerCase().replace(/[^a-z0-9-]/g, '')).filter(Boolean);
+const isSearching = !!(q || qTitle || qWhere || dateFrom || dateTo || paperFilter || tagsAll.length);
+
+const posts = await listPosts(Astro.locals, {
+  // Search ignores the month restriction so users can find a June event from
+  // the May back room.
+  monthKey: isSearching ? undefined : monthParam,
+  source: sourceFilter,
+  q: q || undefined, qTitle: qTitle || undefined, qWhere: qWhere || undefined,
+  dateFrom: dateFrom || undefined, dateTo: dateTo || undefined,
+  paper: paperFilter || undefined,
+  tagsAll: tagsAll.length ? tagsAll : undefined,
+  // Cap to keep the first-paint payload sane. 120 cards = roughly two
+  // screenfuls on desktop, plenty to browse. Search/source/tag/paper filters
+  // all apply at the SQL level, so users hunting a specific event narrow
+  // first, then scroll. (Previously unbounded → ~2 MB HTML, 5–10s on mobile.)
+  limit: 120,
+});
+const allSources = await listSources(Astro.locals);
+
+// Back room chips mirror the curated board: collapsed `bot` chip with a small
+// disclosure arrow that opens a dropdown menu of per-source filters. The base
+// row doesn't shift around when the dropdown opens — nothing reflows.
+const botSources = allSources.filter((s) => s.startsWith('bot:'));
+const filterChips = [
+  { label: 'all', value: null },
+  ...(allSources.includes('manual') ? [{ label: 'originals', value: 'manual' }] : []),
+  ...(botSources.length ? [{
+    label: 'bot',
+    value: 'bot',
+    subchips: botSources.map((s) => ({ label: s.replace('bot:', ''), value: s })),
+  }] : []),
+];
+
+const prevKey = shiftMonths(monthParam, -1);
+const nextKey = shiftMonths(monthParam, 1);
+const prev = isMonthInBounds(prevKey) ? { href: `/backroom/${prevKey}`, label: shortLabel(prevKey) } : undefined;
+const next = isMonthInBounds(nextKey) ? { href: `/backroom/${nextKey}`, label: shortLabel(nextKey) } : undefined;
+---
+<Base title={`Pinboard · back room · ${monthLabel}`}>
+  <Board
+    posts={posts}
+    monthKey={monthParam}
+    monthLabel={`back room · ${monthLabel}`}
+    prev={prev}
+    next={next}
+    filterChips={filterChips}
+    sourceFilter={sourceFilter}
+    discover={true}
+    q={q}
+    qTitle={qTitle}
+    qWhere={qWhere}
+    dateFrom={dateFrom}
+    dateTo={dateTo}
+    paperFilter={paperFilter}
+    tagFilter={tagFilter}
+  />
+</Base>

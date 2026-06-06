@@ -1,0 +1,21 @@
+---
+import { findBoard, claimBoardInvite } from '../../../lib/boards.ts';
+
+const slug = Astro.params.slug ?? '';
+const code = Astro.url.searchParams.get('code') ?? '';
+const user = Astro.locals.user;
+if (!user) return Astro.redirect(`/login?next=${encodeURIComponent(`/b/${slug}/join?code=${encodeURIComponent(code)}`)}`);
+
+const db = Astro.locals.runtime?.env?.DB;
+const board = await findBoard(db, slug);
+if (!board) return new Response('not found', { status: 404 });
+
+if (!code) return Astro.redirect(`/b/${slug}`);
+
+const res = await claimBoardInvite(db, code, user.id);
+if (!('ok' in res) || !res.ok) {
+  return new Response(`couldn't join: ${'reason' in res ? res.reason : 'unknown'}`, { status: 400 });
+}
+return Astro.redirect(`/b/${slug}`);
+---
+<p>joining…</p>

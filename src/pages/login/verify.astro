@@ -1,0 +1,42 @@
+---
+import {
+  getDB, consumeLoginToken, findUserByEmail, createUser,
+  findInvite, inviteIsUsable, incrementInviteUses, createSession, setSessionCookie,
+} from '../../lib/auth.ts';
+
+const token = Astro.url.searchParams.get('token') ?? '';
+const next = Astro.url.searchParams.get('next') ?? '';
+const db = getDB(Astro);
+
+if (!db) {
+  return new Response('db unavailable', { status: 500 });
+}
+
+const row = await consumeLoginToken(db, token);
+if (!row) {
+  return Astro.redirect('/login?error=token-bad');
+}
+
+let user = await findUserByEmail(db, row.email);
+if (!user) {
+  if (!row.invite_code) {
+    return Astro.redirect('/login?error=invite-required');
+  }
+  const inv = await findInvite(db, row.invite_code);
+  if (!inviteIsUsable(inv)) {
+    return Astro.redirect('/login?error=invite-bad');
+  }
+  user = await createUser(db, row.email, { invitedVia: row.invite_code });
+  await incrementInviteUses(db, row.invite_code);
+}
+
+const ua = Astro.request.headers.get('user-agent');
+const sid = await createSession(db, user.id, ua);
+setSessionCookie(Astro, sid);
+
+if (!user.username) {
+  return Astro.redirect('/signup');
+}
+return Astro.redirect(next && next.startsWith('/') ? next : '/');
+---
+<p>signing you in…</p>

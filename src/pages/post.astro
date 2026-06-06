@@ -1,0 +1,938 @@
+---
+/**
+ * /post — full card composer.
+ *
+ * Form on the left, sticky live preview on the right. Paper-specific fields
+ * appear/hide as the user picks a paper variant. The preview is rendered in
+ * JS using the same DOM shape Flyer.astro produces, so the full CSS in
+ * global.css applies (paper variants, colors, pin shapes).
+ *
+ * Submit POSTs JSON to /api/posts. Public endpoint until Phase 6 auth.
+ */
+import Base from '../layouts/Base.astro';
+import NavMenu from '../components/NavMenu.astro';
+import BackToFeed from '../components/BackToFeed.astro';
+import { ALL_RULES_JSON, ALL_NEIGHBORHOOD_TAGS, ALL_TOPIC_TAGS } from '../lib/tags.ts';
+
+const PAPERS = [
+  { id: 'a4',        label: 'a4 — typed flyer' },
+  { id: 'postit',    label: 'post-it' },
+  { id: 'index',     label: 'index card (lined)' },
+  { id: 'polaroid',  label: 'polaroid' },
+  { id: 'halfsheet', label: 'half-sheet flyer' },
+  { id: 'receipt',   label: 'receipt' },
+  { id: 'business',  label: 'business card' },
+  { id: 'concert',   label: 'concert poster' },
+  { id: 'matchbook', label: 'matchbook' },
+  { id: 'ticket',    label: 'ticket stub' },
+  { id: 'ribbon',    label: 'ribbon banner' },
+];
+
+const COLORS_BY_PAPER: Record<string, string[]> = {
+  a4:        ['cream', 'white', 'manila', 'blue'],
+  postit:    ['yellow', 'pink', 'blue', 'green', 'orange'],
+  index:     ['white', 'blue'],
+  polaroid:  [],
+  halfsheet: ['orange', 'pink', 'yellow', 'green'],
+  receipt:   [],
+  business:  ['cream', 'black', 'navy'],
+  concert:   ['neon-pink', 'neon-yellow', 'neon-green', 'black'],
+  matchbook: [],
+  ticket:    ['tan', 'blue'],
+  ribbon:    ['red', 'blue'],
+};
+
+const PINS = ['red', 'blue', 'yellow', 'green', 'silver', 'black'];
+---
+<Base title="Pinboard · post a new card">
+  <BackToFeed />
+  <NavMenu />
+  <div class="composer-root" id="composerRoot" data-mobile-view="edit">
+    <header class="composer-header">
+      <span class="dymo month">post a new card</span>
+    </header>
+
+    <div class="composer-tabs" role="tablist">
+      <button type="button" class="dymo tab active" data-tab="edit" aria-selected="true">edit</button>
+      <button type="button" class="dymo tab" data-tab="preview" aria-selected="false">preview</button>
+    </div>
+
+    <div class="composer-grid">
+      <form id="composer" class="composer-form" autocomplete="off">
+        <fieldset class="import-fieldset">
+          <legend>import from a link</legend>
+          <label class="row">
+            <span>url</span>
+            <input id="importUrl" type="url" placeholder="https://partiful.com/e/… · luma · eventbrite · any OG page" />
+          </label>
+          <button type="button" id="importBtn" class="dymo small-btn">pull title, date, where ↓</button>
+          <div id="importStatus" class="image-status" hidden></div>
+          <div id="dupWarn" class="dup-warn" hidden></div>
+        </fieldset>
+
+        <fieldset>
+          <legend>paper</legend>
+          <select name="paper" id="paper">
+            {PAPERS.map((p) => <option value={p.id}>{p.label}</option>)}
+          </select>
+
+          <label class="row">
+            <span>color</span>
+            <select name="color" id="color"></select>
+          </label>
+
+          <label class="row">
+            <span>pin</span>
+            <select name="pin" id="pin">
+              {PINS.map((p) => <option value={p}>{p}</option>)}
+            </select>
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>front</legend>
+          <label class="row" data-show="title">
+            <span>title</span>
+            <span class="field-with-emoji">
+              <input name="title" id="title" maxlength="140" required />
+              <button type="button" class="emoji-trigger" data-emoji-for="title" aria-label="insert emoji" title="insert emoji">😀</button>
+            </span>
+          </label>
+          <label class="row" data-show="body">
+            <span>body</span>
+            <span class="field-with-emoji">
+              <textarea name="body" id="body" data-mentions rows="3" maxlength="500"></textarea>
+              <button type="button" class="emoji-trigger" data-emoji-for="body" aria-label="insert emoji" title="insert emoji">😀</button>
+            </span>
+          </label>
+          <label class="row" data-show="caption">
+            <span>caption</span>
+            <input name="caption" id="caption" maxlength="80" />
+          </label>
+          <details class="photo-section" open data-show="image">
+            <summary>📷 add a photo (optional)</summary>
+            <label class="row" data-show="image">
+              <span>image url</span>
+              <input name="image" id="image" type="text" placeholder="https://… or /i/…" />
+            </label>
+            <label class="row" data-show="image">
+              <span>or upload</span>
+              <input name="imageFile" id="imageFile" type="file" accept="image/*" />
+            </label>
+            <div class="row" data-show="imagecrop" id="imagePosRow">
+              <span>crop</span>
+              <div>
+                <div class="image-pos-grid" id="imagePosGrid" role="group" aria-label="image position">
+                  <button type="button" data-pos="top left"     aria-pressed="false" title="top left"></button>
+                  <button type="button" data-pos="top"          aria-pressed="false" title="top"></button>
+                  <button type="button" data-pos="top right"    aria-pressed="false" title="top right"></button>
+                  <button type="button" data-pos="left"         aria-pressed="false" title="left"></button>
+                  <button type="button" data-pos="center"       aria-pressed="true"  title="center"></button>
+                  <button type="button" data-pos="right"        aria-pressed="false" title="right"></button>
+                  <button type="button" data-pos="bottom left"  aria-pressed="false" title="bottom left"></button>
+                  <button type="button" data-pos="bottom"       aria-pressed="false" title="bottom"></button>
+                  <button type="button" data-pos="bottom right" aria-pressed="false" title="bottom right"></button>
+                </div>
+                <input type="hidden" name="imagePosition" id="imagePosition" value="center" />
+              </div>
+            </div>
+          </details>
+        </fieldset>
+
+        <fieldset>
+          <legend>details (back of card)</legend>
+          <label class="row" data-show="date">
+            <span>when (display)</span>
+            <input name="date" id="date" placeholder="Sat May 17 · 8pm" maxlength="60" />
+          </label>
+          <div class="row timing-row" data-show="date">
+            <span>calendar</span>
+            <div class="timing-grid">
+              <input type="date" name="startDate" id="startDate" />
+              <input type="time" name="startTime" id="startTime" step="300" />
+              <span class="timing-arrow">→</span>
+              <input type="date" name="endDate" id="endDate" />
+              <input type="time" name="endTime" id="endTime" step="300" />
+              <label class="all-day"><input type="checkbox" name="allDay" id="allDay" /> all day</label>
+              <p class="timing-help">optional · pacific time · leave end-date blank for a same-day event, fill it in for multi-day · card stays on the wall until end-date passes</p>
+            </div>
+          </div>
+          <div class="row" data-show="date">
+            <span>repeats</span>
+            <div class="recurrence-grid">
+              <select name="recurrence" id="recurrence">
+                <option value="">does not repeat</option>
+                <option value="FREQ=DAILY">every day</option>
+                <option value="FREQ=WEEKLY">every week</option>
+                <option value="FREQ=WEEKLY;INTERVAL=2">every 2 weeks</option>
+                <option value="FREQ=WEEKLY;INTERVAL=3">every 3 weeks</option>
+                <option value="FREQ=WEEKLY;INTERVAL=4">every 4 weeks</option>
+                <option value="FREQ=MONTHLY">every month</option>
+                <option value="FREQ=YEARLY">every year</option>
+                <option value="PERMANENT">permanent (always on wall)</option>
+              </select>
+              <input type="date" name="recurrenceUntil" id="recurrenceUntil" />
+              <p class="timing-help">optional series end date · recurring cards always stay on what's happening</p>
+            </div>
+          </div>
+          <label class="row" data-show="where">
+            <span>where</span>
+            <input name="where" id="where" placeholder="Public Works, 161 Erie" maxlength="80" />
+          </label>
+          <label class="row" data-show="url">
+            <span>link</span>
+            <input name="url" id="url" type="url" placeholder="https://…" />
+          </label>
+        </fieldset>
+
+        <fieldset id="receipt-fields" hidden>
+          <legend>receipt</legend>
+          <label class="row">
+            <span>vendor</span>
+            <input name="receiptVendor" id="receiptVendor" maxlength="60" />
+          </label>
+          <label class="row">
+            <span>total</span>
+            <input name="receiptTotal" id="receiptTotal" placeholder="$24.50" maxlength="20" />
+          </label>
+          <label class="row receipt-items-row">
+            <span>items</span>
+            <div class="receipt-items" id="receiptItems">
+              <div class="receipt-item">
+                <input class="ri-name" placeholder="item" maxlength="40" />
+                <input class="ri-price" placeholder="$0" maxlength="10" />
+              </div>
+            </div>
+          </label>
+          <button type="button" id="addItem" class="dymo small-btn">+ item</button>
+        </fieldset>
+
+        <fieldset id="tags-fieldset">
+          <legend>tags</legend>
+          <div class="tag-help">auto-detected from your title / body / where:</div>
+          <div class="tag-chips auto" id="autoTags"><span class="tag-empty">(nothing yet — type above)</span></div>
+          <label class="row tag-input-row">
+            <span>add tag</span>
+            <input id="tagInput" type="text" placeholder="press enter or comma to add" maxlength="32" autocomplete="off" />
+          </label>
+          <div class="tag-chips" id="userTags"></div>
+        </fieldset>
+
+        <fieldset>
+          <legend>publish</legend>
+          <label class="row checkbox">
+            <input type="checkbox" name="featured" id="featured" checked />
+            <span>pin to board (otherwise lands in the back room)</span>
+          </label>
+          <button type="submit" class="dymo submit-btn">post</button>
+          <div id="composer-error" class="error" hidden></div>
+        </fieldset>
+      </form>
+
+      <aside class="composer-preview">
+        <div class="preview-cork">
+          <div class="preview-cell" id="preview"></div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script is:inline define:vars={{ COLORS_BY_PAPER, TAG_RULES: ALL_RULES_JSON, NEIGHBORHOOD_TAGS: ALL_NEIGHBORHOOD_TAGS, TOPIC_TAGS: ALL_TOPIC_TAGS }}>
+    const form = document.getElementById('composer');
+    const paperSel = document.getElementById('paper');
+    const colorSel = document.getElementById('color');
+    const pinSel = document.getElementById('pin');
+    const previewHost = document.getElementById('preview');
+    const receiptFields = document.getElementById('receipt-fields');
+    const errorBox = document.getElementById('composer-error');
+
+    // Map of which front fields apply to which paper variant. Keep in sync
+    // with Flyer.astro's per-paper rendering. 'image' mirrors POSTER_PAPERS
+    // (business/concert/ticket/ribbon/a4/halfsheet/index) plus polaroid.
+    // 'imagecrop' is polaroid-only (sets background-position on the photo div).
+    const VISIBLE_FIELDS = {
+      a4:        ['title', 'body', 'date', 'where', 'url', 'image'],
+      postit:    ['title', 'date'],
+      index:     ['title', 'body', 'date', 'where', 'url', 'image'],
+      polaroid:  ['title', 'caption', 'image', 'imagecrop', 'date', 'where', 'url'],
+      halfsheet: ['title', 'body', 'date', 'where', 'url', 'image'],
+      receipt:   ['title', 'date'],
+      business:  ['title', 'body', 'where', 'url', 'image'],
+      concert:   ['title', 'body', 'date', 'where', 'url', 'image'],
+      matchbook: ['title', 'where', 'date', 'url'],
+      ticket:    ['title', 'body', 'date', 'where', 'url', 'image'],
+      ribbon:    ['title', 'body', 'date', 'url', 'image'],
+    };
+
+    function rebuildColorOptions() {
+      const paper = paperSel.value;
+      const colors = COLORS_BY_PAPER[paper] || [];
+      colorSel.innerHTML = '';
+      if (!colors.length) {
+        const opt = document.createElement('option');
+        opt.value = ''; opt.textContent = '(no color variants)';
+        colorSel.appendChild(opt);
+        colorSel.disabled = true;
+      } else {
+        colorSel.disabled = false;
+        for (const c of colors) {
+          const opt = document.createElement('option');
+          opt.value = c; opt.textContent = c;
+          colorSel.appendChild(opt);
+        }
+      }
+    }
+
+    function applyVisibility() {
+      const paper = paperSel.value;
+      const visible = new Set(VISIBLE_FIELDS[paper] || []);
+      document.querySelectorAll('[data-show]').forEach((el) => {
+        el.hidden = !visible.has(el.getAttribute('data-show'));
+      });
+      receiptFields.hidden = paper !== 'receipt';
+    }
+
+    function escapeHtml(s) {
+      return String(s ?? '').replace(/[&<>"']/g, (c) =>
+        ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    }
+
+    // Tag handling — mirrors src/lib/tags.ts. Auto-extracted chips preview
+    // what the server will add for free. User chips persist as the
+    // `tags: []` payload field, normalized to lowercase-hyphenated.
+    const compiledTagRules = TAG_RULES.map((r) => ({ tag: r.tag, re: new RegExp(r.source, r.flags) }));
+    const userTagsState = new Set();
+
+    function normalizeTagClient(raw) {
+      const s = String(raw || '').trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
+      return s && s.length <= 32 ? s : null;
+    }
+
+    function extractTagsClient(text) {
+      const out = [];
+      for (const r of compiledTagRules) if (r.re.test(text)) out.push(r.tag);
+      return out;
+    }
+
+    function renderTagChips() {
+      const auto = extractTagsClient(
+        [document.getElementById('title').value, document.getElementById('body').value, document.getElementById('where').value].join(' '),
+      );
+      const autoHost = document.getElementById('autoTags');
+      if (auto.length === 0) {
+        autoHost.innerHTML = '<span class="tag-empty">(nothing yet — type above)</span>';
+      } else {
+        autoHost.innerHTML = auto.map((t) => `<span class="chip auto-chip">#${t}</span>`).join('');
+      }
+      const userHost = document.getElementById('userTags');
+      userHost.innerHTML = [...userTagsState].map((t) =>
+        `<span class="chip user-chip" data-tag="${t}">#${t}<button type="button" class="chip-x" aria-label="remove">×</button></span>`,
+      ).join('');
+    }
+
+    function addUserTag(raw) {
+      const tag = normalizeTagClient(raw);
+      if (!tag) return;
+      userTagsState.add(tag);
+      renderTagChips();
+    }
+
+    function readForm() {
+      const fd = new FormData(form);
+      const get = (k) => (fd.get(k) || '').toString();
+      const items = [];
+      document.querySelectorAll('#receiptItems .receipt-item').forEach((row) => {
+        const name = row.querySelector('.ri-name').value.trim();
+        const price = row.querySelector('.ri-price').value.trim();
+        if (name) items.push({ name, price });
+      });
+      const startDate = get('startDate') || null;
+      const endDate = get('endDate') || null;
+      const allDayChecked = form.querySelector('#allDay').checked;
+      const startTime = allDayChecked ? null : (get('startTime') || null);
+      const endTime = allDayChecked ? null : (get('endTime') || null);
+      const imagePosition = (document.getElementById('imagePosition')?.value || 'center');
+      return {
+        imagePosition,
+        paper: get('paper'),
+        color: get('color') || null,
+        pin: get('pin'),
+        title: get('title') || '(untitled)',
+        body: get('body'),
+        date: get('date'),
+        where: get('where'),
+        url: get('url'),
+        image: get('image'),
+        caption: get('caption'),
+        receiptVendor: get('receiptVendor'),
+        receiptTotal: get('receiptTotal'),
+        receiptItems: items,
+        featured: form.querySelector('#featured').checked ? 1 : 0,
+        tags: [...userTagsState],
+        startDate,
+        startTime,
+        endDate,
+        endTime,
+        allDay: allDayChecked,
+        recurrence: get('recurrence') || null,
+        recurrenceUntil: get('recurrenceUntil') || null,
+      };
+    }
+
+    /** Build the same DOM Flyer.astro builds, so global.css styles apply.
+     *  Uses document.createElement so we never get tripped by template-literal
+     *  escaping (the previous innerHTML approach silently mis-rendered most
+     *  paper types). Output is wrapped in .flyer-cell to mirror Board.astro. */
+    function el(tag, attrs, children) {
+      const node = document.createElement(tag);
+      if (attrs) for (const [k, v] of Object.entries(attrs)) {
+        if (v === null || v === undefined || v === false) continue;
+        if (k === 'class') node.className = v;
+        else if (k === 'style' && typeof v === 'object') Object.assign(node.style, v);
+        else if (k === 'text') node.textContent = v;
+        else node.setAttribute(k, String(v));
+      }
+      if (children) for (const c of children) {
+        if (c == null || c === false) continue;
+        node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+      }
+      return node;
+    }
+
+    function buildFlyer(p) {
+      const article = el('article', {
+        class: ['flyer', `paper-${p.paper}`].join(' '),
+        'data-pin': p.pin || 'red',
+        'data-color': p.color || null,
+        style: '--rot:0deg',
+      });
+
+      const title = p.title || '(untitled)';
+      // Mirrors Flyer.astro POSTER_PAPERS — adds has-poster + poster-thumb band.
+      const POSTER_PAPERS = ['business', 'concert', 'ticket', 'ribbon', 'a4', 'halfsheet', 'index'];
+      if (p.image && POSTER_PAPERS.includes(p.paper)) {
+        article.className += ' has-poster';
+        const thumb = el('div', { class: 'poster-thumb' });
+        const img = document.createElement('img');
+        img.src = p.image;
+        img.alt = '';
+        img.loading = 'lazy';
+        thumb.appendChild(img);
+        article.appendChild(thumb);
+      }
+
+      switch (p.paper) {
+        case 'polaroid': {
+          const photo = el('div', { class: 'photo' });
+          if (p.image) {
+            photo.style.backgroundImage = `url('${p.image}')`;
+            photo.style.backgroundPosition = p.imagePosition || 'center';
+          } else photo.textContent = '[ photo ]';
+          article.append(photo, el('div', { class: 'caption-front', text: p.caption || title }));
+          if (p.date) article.append(el('div', { class: 'date-front', text: p.date }));
+          break;
+        }
+        case 'postit':
+          article.append(el('div', { text: title }));
+          if (p.date) article.append(el('div', { class: 'date-front', text: p.date }));
+          break;
+        case 'receipt': {
+          article.append(el('div', { class: 'vendor', text: p.receiptVendor || title }));
+          const items = (p.receiptItems || []).filter((it) => it.name?.trim());
+          if (items.length) {
+            const ul = el('ul');
+            for (const it of items) {
+              ul.append(el('li', null, [
+                el('span', { text: it.name }),
+                el('span', { text: it.price || '' }),
+              ]));
+            }
+            article.append(ul);
+          }
+          if (p.receiptTotal) {
+            article.append(el('div', { class: 'total' }, [
+              el('span', { text: 'TOTAL' }),
+              el('span', { text: p.receiptTotal }),
+            ]));
+          }
+          if (p.date) article.append(el('div', { class: 'meta', text: p.date }));
+          break;
+        }
+        case 'business':
+        case 'concert':
+          article.append(el('h2', { text: title }));
+          if (p.body) article.append(el('p', { class: 'body', text: p.body }));
+          if (p.date) article.append(el('div', { class: 'date-front', text: p.date }));
+          break;
+        case 'matchbook':
+          article.append(el('div', { class: 'top', text: p.where || 'matches' }));
+          article.append(el('h2', { text: title }));
+          if (p.date) article.append(el('div', { class: 'date-front', text: p.date }));
+          article.append(el('div', { class: 'striker' }));
+          break;
+        case 'ribbon': {
+          const shape = el('div', { class: 'ribbon-shape' });
+          shape.append(el('h2', { text: title }));
+          if (p.body) shape.append(el('p', { class: 'body', text: p.body }));
+          if (p.date) shape.append(el('div', { class: 'date-front', text: p.date }));
+          article.append(shape);
+          break;
+        }
+        case 'ticket': {
+          article.append(el('div', { class: 'stub', text: 'ADMIT ONE' }));
+          article.append(el('h2', { text: title }));
+          if (p.body) article.append(el('div', { class: 'body', text: p.body }));
+          if (p.date || p.where) {
+            const meta = el('div', { class: 'meta' });
+            if (p.date) meta.append(el('span', { text: p.date }));
+            if (p.date && p.where) meta.append(el('span', { text: ' · ' }));
+            if (p.where) meta.append(el('span', { text: p.where }));
+            article.append(meta);
+          }
+          break;
+        }
+        // a4, halfsheet, index
+        default:
+          article.append(el('h2', { text: title }));
+          if (p.body) article.append(el('p', { class: 'body', text: p.body }));
+          if (p.date || p.where) {
+            const meta = el('div', { class: 'meta' });
+            if (p.date) meta.append(el('div', { text: p.date }));
+            if (p.where) meta.append(el('div', { text: '@ ' + p.where }));
+            article.append(meta);
+          }
+      }
+      return article;
+    }
+
+    function renderPreview(p) {
+      try {
+        const cell = el('div', { class: 'flyer-cell' });
+        cell.appendChild(buildFlyer(p));
+        previewHost.replaceChildren(cell);
+      } catch (err) {
+        console.error('preview render failed', err);
+        previewHost.replaceChildren(el('div', { class: 'error', text: 'preview error: ' + (err.message || err) }));
+      }
+    }
+
+    function refresh() {
+      try { renderPreview(readForm()); renderTagChips(); } catch (err) { console.error(err); }
+    }
+
+    const tagInput = document.getElementById('tagInput');
+    tagInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ',') {
+        e.preventDefault();
+        addUserTag(tagInput.value);
+        tagInput.value = '';
+      } else if (e.key === 'Backspace' && !tagInput.value && userTagsState.size) {
+        const last = [...userTagsState].pop();
+        userTagsState.delete(last);
+        renderTagChips();
+      }
+    });
+    tagInput.addEventListener('blur', () => {
+      if (tagInput.value.trim()) { addUserTag(tagInput.value); tagInput.value = ''; }
+    });
+    document.getElementById('userTags').addEventListener('click', (e) => {
+      const x = e.target.closest('.chip-x');
+      if (!x) return;
+      const chip = x.closest('.user-chip');
+      if (chip) { userTagsState.delete(chip.getAttribute('data-tag')); renderTagChips(); }
+    });
+
+    paperSel.addEventListener('change', () => {
+      rebuildColorOptions();
+      applyVisibility();
+      refresh();
+    });
+
+    // Image-position 3x3 grid: clicking a cell sets the hidden input and the
+    // preview re-renders with the new background-position.
+    const imagePosGrid = document.getElementById('imagePosGrid');
+    const imagePosHidden = document.getElementById('imagePosition');
+    if (imagePosGrid) {
+      imagePosGrid.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-pos]');
+        if (!btn) return;
+        for (const b of imagePosGrid.querySelectorAll('button')) {
+          b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+        }
+        imagePosHidden.value = btn.getAttribute('data-pos');
+        refresh();
+      });
+    }
+    form.addEventListener('input', refresh);
+    document.getElementById('addItem').addEventListener('click', () => {
+      const wrap = document.getElementById('receiptItems');
+      const row = document.createElement('div');
+      row.className = 'receipt-item';
+      row.innerHTML = '<input class="ri-name" placeholder="item" maxlength="40" /><input class="ri-price" placeholder="$0" maxlength="10" />';
+      wrap.appendChild(row);
+    });
+
+    // File upload → resize via canvas → base64 data URL. Designed for the
+    // iPhone-photo case: the user picks a 4MB live photo and the composer
+    // automatically shrinks it to fit. The output cap (400KB base64 ≈ 300KB
+    // raw) is chosen to stay safely inside D1 row limits and Cloudflare
+    // Workers free-tier request limits — bigger originals just get
+    // progressively smaller / more compressed instead of rejected.
+    const MAX_INPUT_BYTES = 25_000_000;       // accept up to 25MB original
+    const MAX_DIM = 1000;                     // long edge
+    const MAX_OUTPUT_LEN = 400_000;
+    const QUALITY_STEPS = [0.8, 0.7, 0.6, 0.5, 0.4, 0.3];
+    const MIN_DIM = 480;                      // never resize below this
+
+    async function resizeImage(file) {
+      const bitmap = await createImageBitmap(file);
+      let dim = MAX_DIM;
+      while (dim >= MIN_DIM) {
+        const scale = Math.min(1, dim / Math.max(bitmap.width, bitmap.height));
+        const w = Math.round(bitmap.width * scale);
+        const h = Math.round(bitmap.height * scale);
+        const canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(bitmap, 0, 0, w, h);
+        for (const q of QUALITY_STEPS) {
+          const url = canvas.toDataURL('image/jpeg', q);
+          if (url.length <= MAX_OUTPUT_LEN) {
+            return { url, w, h, kb: Math.round(url.length / 1024), q };
+          }
+        }
+        // Couldn't make it fit at this size; step down the long edge and retry.
+        dim = Math.round(dim * 0.8);
+      }
+      throw new Error('image too dense to compress under cap — try cropping');
+    }
+
+    const imageInput = document.getElementById('image');
+    const fileInput = document.getElementById('imageFile');
+    // Status line so the user sees automatic compression happen.
+    const statusLine = document.createElement('div');
+    statusLine.className = 'image-status';
+    statusLine.hidden = true;
+    fileInput.parentElement.appendChild(statusLine);
+
+    // Try uploading a JPEG blob to R2 via /api/upload-image. Returns the
+    // /i/<key> URL on success, or null when R2 isn't configured (503) so we
+    // can fall back to the legacy base64-in-D1 path.
+    async function uploadToR2(blob) {
+      const fd = new FormData();
+      fd.append('image', blob, 'card.jpg');
+      const res = await fetch('/api/upload-image', { method: 'POST', body: fd });
+      if (res.status === 503) return null;
+      if (!res.ok) throw new Error(await res.text());
+      const { url } = await res.json();
+      return url;
+    }
+
+    function dataUrlToBlob(dataUrl) {
+      const m = /^data:([^;]+);base64,(.*)$/.exec(dataUrl);
+      if (!m) return null;
+      const bin = atob(m[2]);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return new Blob([arr], { type: m[1] });
+    }
+
+    async function handleImageFile(file) {
+      if (!file) return;
+      if (file.size > MAX_INPUT_BYTES) {
+        errorBox.hidden = false;
+        errorBox.textContent = `image too large — max ${MAX_INPUT_BYTES / 1_000_000}MB before resize.`;
+        return;
+      }
+      errorBox.hidden = true;
+      statusLine.hidden = false;
+      statusLine.textContent = 'compressing…';
+      try {
+        const { url: dataUrl, w, h, kb, q } = await resizeImage(file);
+        // Try R2 first; fall back to base64 when R2 isn't enabled.
+        statusLine.textContent = 'uploading…';
+        const blob = dataUrlToBlob(dataUrl);
+        let finalUrl = dataUrl;
+        if (blob) {
+          try {
+            const r2Url = await uploadToR2(blob);
+            if (r2Url) finalUrl = r2Url;
+          } catch (uErr) {
+            console.warn('r2 upload failed, falling back to base64', uErr);
+          }
+        }
+        imageInput.value = finalUrl;
+        const isR2 = finalUrl.startsWith('/i/');
+        statusLine.textContent = isR2
+          ? `uploaded · ${w}×${h}, ~${kb}KB (r2)`
+          : `embedded ${w}×${h}, ~${kb}KB (jpeg q${Math.round(q * 100)})`;
+        refresh();
+      } catch (err) {
+        errorBox.hidden = false;
+        errorBox.textContent = 'could not process image: ' + (err.message || err);
+        statusLine.hidden = true;
+      }
+    }
+
+    fileInput.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (file) handleImageFile(file);
+      // Clear so re-picking the same file (e.g. after an error) re-fires change.
+      e.target.value = '';
+    });
+
+    // Desktop drag-and-drop → same resize/upload pipeline. The whole composer
+    // accepts the drop; the photo section highlights as the target.
+    const composerRoot = document.getElementById('composerRoot');
+    const photoSection = document.querySelector('.photo-section');
+    function hasImage(dt) {
+      return dt && Array.from(dt.items || []).some((it) => it.kind === 'file' && it.type.startsWith('image/'));
+    }
+    ['dragenter', 'dragover'].forEach((ev) => composerRoot.addEventListener(ev, (e) => {
+      if (!hasImage(e.dataTransfer)) return;
+      e.preventDefault();
+      photoSection?.classList.add('drag-over');
+    }));
+    ['dragleave', 'dragend'].forEach((ev) => composerRoot.addEventListener(ev, (e) => {
+      if (e.target === composerRoot || !composerRoot.contains(e.relatedTarget)) photoSection?.classList.remove('drag-over');
+    }));
+    composerRoot.addEventListener('drop', (e) => {
+      const file = Array.from(e.dataTransfer?.files || []).find((f) => f.type.startsWith('image/'));
+      if (!file) return;
+      e.preventDefault();
+      photoSection?.classList.remove('drag-over');
+      if (photoSection) photoSection.open = true;
+      handleImageFile(file);
+    });
+
+    // Edit mode: ?edit=<id> prefills the form from the existing post, and the
+    // submit handler PATCHes instead of POSTs. The edit token must already be
+    // in localStorage from when the post was created (or imported manually).
+    const editId = new URLSearchParams(location.search).get('edit');
+    const TOKEN_KEY = 'bulletin_edit_tokens';
+    function loadTokens() {
+      try { return JSON.parse(localStorage.getItem(TOKEN_KEY) || '{}'); }
+      catch { return {}; }
+    }
+    function saveToken(id, token) {
+      const all = loadTokens();
+      all[id] = token;
+      localStorage.setItem(TOKEN_KEY, JSON.stringify(all));
+    }
+
+    async function prefillForEdit(id) {
+      const res = await fetch(`/api/posts/${encodeURIComponent(id)}`);
+      if (!res.ok) {
+        errorBox.hidden = false;
+        errorBox.textContent = 'could not load post for editing';
+        return;
+      }
+      const r = await res.json();
+      paperSel.value = r.paper;
+      rebuildColorOptions();
+      if (r.color) colorSel.value = r.color;
+      pinSel.value = r.pin;
+      document.getElementById('title').value = r.title || '';
+      document.getElementById('body').value = r.body || '';
+      document.getElementById('caption').value = r.caption || '';
+      document.getElementById('date').value = r.date_text || '';
+      document.getElementById('where').value = r.where_text || '';
+      document.getElementById('url').value = r.url || '';
+      document.getElementById('image').value = r.image || '';
+      // Restore image-position selection (default to 'center' if absent).
+      const savedPos = r.image_position || 'center';
+      document.getElementById('imagePosition').value = savedPos;
+      for (const b of (document.getElementById('imagePosGrid')?.querySelectorAll('button') ?? [])) {
+        b.setAttribute('aria-pressed', b.getAttribute('data-pos') === savedPos ? 'true' : 'false');
+      }
+      document.getElementById('receiptVendor').value = r.receipt_vendor || '';
+      document.getElementById('receiptTotal').value = r.receipt_total || '';
+      if (r.receipt_items_json) {
+        try {
+          const items = JSON.parse(r.receipt_items_json);
+          const wrap = document.getElementById('receiptItems');
+          wrap.innerHTML = '';
+          for (const it of items) {
+            const row = document.createElement('div');
+            row.className = 'receipt-item';
+            row.innerHTML = `<input class="ri-name" placeholder="item" maxlength="40" value="${(it.name||'').replace(/"/g,'&quot;')}" /><input class="ri-price" placeholder="$0" maxlength="10" value="${(it.price||'').replace(/"/g,'&quot;')}" />`;
+            wrap.appendChild(row);
+          }
+        } catch {}
+      }
+      document.getElementById('featured').checked = !!r.featured;
+      // Prefill timing block. Format start_at/end_at as PT date+time strings
+      // matching the <input type=date>/<input type=time> shape (YYYY-MM-DD / HH:MM).
+      if (r.start_at) {
+        const ptParts = (ms) => {
+          const fmt = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'America/Los_Angeles', hour12: false,
+            year: 'numeric', month: '2-digit', day: '2-digit',
+            hour: '2-digit', minute: '2-digit',
+          });
+          const parts = Object.fromEntries(fmt.formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
+          return {
+            date: `${parts.year}-${parts.month}-${parts.day}`,
+            time: `${parts.hour === '24' ? '00' : parts.hour}:${parts.minute}`,
+          };
+        };
+        const s = ptParts(r.start_at);
+        document.getElementById('startDate').value = s.date;
+        if (!r.all_day) document.getElementById('startTime').value = s.time;
+        if (r.end_at) {
+          // All-day multi-day events store end_at = midnight of (lastDay + 1)
+          // (DTEND-exclusive). Subtract 1ms before converting so the UI shows
+          // the inclusive last day.
+          const endMs = r.all_day ? r.end_at - 1 : r.end_at;
+          const ep = ptParts(endMs);
+          if (ep.date !== s.date) document.getElementById('endDate').value = ep.date;
+          if (!r.all_day) document.getElementById('endTime').value = ep.time;
+        }
+        document.getElementById('allDay').checked = !!r.all_day;
+      }
+      if (r.recurrence) {
+        const sel = document.getElementById('recurrence');
+        // Pick the existing option that matches; if none does (unknown stored
+        // value), append it as an extra option so the user sees the actual
+        // value rather than silently losing it.
+        if (sel) {
+          if (![...sel.options].some((o) => o.value === r.recurrence)) {
+            sel.insertAdjacentHTML('beforeend', `<option value="${r.recurrence}">${r.recurrence.toLowerCase()}</option>`);
+          }
+          sel.value = r.recurrence;
+        }
+      }
+      if (r.recurrence_until) {
+        const ptParts = (ms) => {
+          const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' });
+          const parts = Object.fromEntries(fmt.formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
+          return `${parts.year}-${parts.month}-${parts.day}`;
+        };
+        document.getElementById('recurrenceUntil').value = ptParts(r.recurrence_until);
+      }
+      if (Array.isArray(r.tags)) {
+        userTagsState.clear();
+        for (const t of r.tags) userTagsState.add(t);
+      }
+      applyVisibility();
+      refresh();
+      form.querySelector('.submit-btn').textContent = 'save changes';
+      document.querySelector('.composer-header .month').textContent = 'edit card';
+    }
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errorBox.hidden = true;
+      const payload = readForm();
+      const submitBtn = form.querySelector('.submit-btn');
+      submitBtn.disabled = true;
+      submitBtn.textContent = editId ? 'saving…' : 'posting…';
+      try {
+        let res, out;
+        if (editId) {
+          // Either we hold the legacy edit_token in localStorage, or the
+          // server can verify ownership via session+created_by. Send token
+          // when present, but don't block on its absence.
+          const headers = { 'content-type': 'application/json' };
+          const token = loadTokens()[editId];
+          if (token) headers['x-edit-token'] = token;
+          res = await fetch(`/api/posts/${encodeURIComponent(editId)}`, {
+            method: 'PATCH',
+            headers,
+            body: JSON.stringify(payload),
+          });
+          if (!res.ok) throw new Error(await res.text());
+          location.href = payload.featured ? '/' : '/backroom/';
+        } else {
+          res = await fetch('/api/posts', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (!res.ok) throw new Error(await res.text());
+          out = await res.json();
+          if (out.editToken) saveToken(out.id, out.editToken);
+          location.href = out.featured ? '/' : `/backroom/`;
+        }
+      } catch (err) {
+        errorBox.hidden = false;
+        errorBox.textContent = String(err.message || err);
+        submitBtn.disabled = false;
+        submitBtn.textContent = editId ? 'save changes' : 'post';
+      }
+    });
+
+    const importBtn = document.getElementById('importBtn');
+    const importUrl = document.getElementById('importUrl');
+    const importStatus = document.getElementById('importStatus');
+    importBtn.addEventListener('click', async () => {
+      const u = importUrl.value.trim();
+      if (!u) return;
+      importStatus.hidden = false;
+      importStatus.textContent = 'fetching…';
+      try {
+        const res = await fetch(`/api/resolve-url?url=${encodeURIComponent(u)}`);
+        if (!res.ok) throw new Error(await res.text());
+        const r = await res.json();
+        if (r.title) document.getElementById('title').value = r.title;
+        if (r.body)  document.getElementById('body').value = r.body;
+        if (r.date)  document.getElementById('date').value = r.date;
+        if (r.where) document.getElementById('where').value = r.where;
+        document.getElementById('url').value = r.url || u;
+        if (r.image) document.getElementById('image').value = r.image;
+        importStatus.textContent = r.sourceHint
+          ? `imported from ${r.sourceHint} · edit before posting`
+          : 'imported · edit before posting';
+        refresh();
+        if (r.title) checkDuplicates(r.title, r.date || '');
+      } catch (err) {
+        importStatus.textContent = 'import failed: ' + (err.message || err);
+      }
+    });
+
+    const dupWarn = document.getElementById('dupWarn');
+    async function checkDuplicates(title, date) {
+      try {
+        const qs = `title=${encodeURIComponent(title)}&date=${encodeURIComponent(date)}`;
+        const res = await fetch(`/api/similar-posts?${qs}`);
+        if (!res.ok) return;
+        const { matches } = await res.json();
+        if (!matches || !matches.length) { dupWarn.hidden = true; return; }
+        const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+        const items = matches.map((m) =>
+          `<li><a href="/post?edit=${encodeURIComponent(m.id)}">${esc(m.title)}</a>${m.date_text ? ' · ' + esc(m.date_text) : ''}</li>`,
+        ).join('');
+        dupWarn.innerHTML = `⚠ a similar card already exists — post anyway, or edit the existing one:<ul>${items}</ul>`;
+        dupWarn.hidden = false;
+      } catch { /* hint only — never block posting */ }
+    }
+
+    document.querySelectorAll('.composer-tabs .tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const view = tab.getAttribute('data-tab');
+        composerRoot.setAttribute('data-mobile-view', view);
+        document.querySelectorAll('.composer-tabs .tab').forEach((t) => {
+          const active = t === tab;
+          t.classList.toggle('active', active);
+          t.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        if (view === 'preview') refresh();
+      });
+    });
+
+    rebuildColorOptions();
+    applyVisibility();
+    if (editId) {
+      prefillForEdit(editId);
+    } else {
+      document.getElementById('title').value = 'show & tell';
+      document.getElementById('body').value = 'a one-line description of what this is';
+    }
+    refresh();
+  </script>
+<script>
+  import '../scripts/mention-autocomplete.ts';
+  import { initEmojiPickers } from '../scripts/emoji-picker.ts';
+  initEmojiPickers();
+</script>
+</Base>

@@ -1,0 +1,155 @@
+---
+/**
+ * One <article class="flyer paper-X"> with paper-specific inner content.
+ * Used by Board.astro for the visible board AND for the hidden stack-members
+ * container (so the chooser overlay can clone them without re-renderng).
+ */
+import type { Post } from '../lib/posts.ts';
+
+interface Props {
+  post: Post;
+  rotation?: number;
+  hasStack?: boolean;
+  stackIds?: string[];
+  stackCount?: number;
+  rsvpCount?: number;
+  reactions?: { emoji: string; count: number }[];
+}
+
+const { post, rotation = 0, hasStack = false, stackIds, stackCount, rsvpCount = 0, reactions = [] } = Astro.props;
+const stackAttr = stackIds ? JSON.stringify(stackIds) : null;
+// A single very long word (e.g. "EXPLORATORIUM") overflows the big-title
+// papers; flag those titles so the CSS drops them a size to fit on one line.
+const longestWord = Math.max(0, ...post.title.split(/\s+/).map((w) => w.length));
+// Papers that show a small poster image at the top when the post has one.
+// Polaroid uses the image as its whole photo; receipt/matchbook/postit keep
+// their distinctive object look, so they opt out.
+const POSTER_PAPERS = ['business', 'concert', 'ticket', 'ribbon', 'a4', 'halfsheet', 'index'];
+const showPoster = !!post.image && POSTER_PAPERS.includes(post.paper);
+const classNames = ['flyer', `paper-${post.paper}`, hasStack ? 'has-stack' : '', longestWord > 12 ? 'is-long-title' : '', showPoster ? 'has-poster' : '']
+  .filter(Boolean)
+  .join(' ');
+// RSVP-tier sticker thresholds (CSS reads data-rsvp-tier).
+const rsvpTier = rsvpCount >= 10 ? 'going-big' : rsvpCount >= 5 ? 'hot' : null;
+// Polaroid uses background-image; let users override the crop position.
+const polaroidBg = post.image
+  ? `background-image:url(${post.image}); background-position: ${post.imagePosition ?? 'center'};`
+  : '';
+const reactionTop = reactions.slice(0, 3);
+---
+<article
+  class={classNames}
+  data-pin={post.pin}
+  data-id={post.id}
+  data-color={post.color}
+  data-stack={stackAttr}
+  data-rsvp-tier={rsvpTier}
+  style={`--rot:${rotation}deg;`}
+>
+  {showPoster && (
+    <div class="poster-thumb"><img src={post.image} alt="" loading="lazy" /></div>
+  )}
+  {post.paper === 'polaroid' && (
+    <>
+      <div class="photo" style={polaroidBg}>
+        {!post.image && '[ photo ]'}
+      </div>
+      <div class="caption-front">{post.title}</div>
+      {post.date && <div class="date-front">{post.date}</div>}
+    </>
+  )}
+  {post.paper === 'postit' && (
+    <>
+      <div>{post.title}</div>
+      {post.date && <div class="date-front">{post.date}</div>}
+    </>
+  )}
+  {post.paper === 'receipt' && (
+    <>
+      <div class="vendor">{post.receiptVendor || post.title}</div>
+      {post.receiptItems && (
+        <ul>
+          {post.receiptItems.map((it) => (
+            <li><span>{it.name}</span><span>{it.price}</span></li>
+          ))}
+        </ul>
+      )}
+      {post.receiptTotal && (
+        <div class="total"><span>TOTAL</span><span>{post.receiptTotal}</span></div>
+      )}
+      {post.date && <div class="meta">{post.date}</div>}
+    </>
+  )}
+  {post.paper === 'business' && (
+    <>
+      <h2>{post.title}</h2>
+      {post.body && <p class="body">{post.body}</p>}
+      {post.date && <div class="date-front">{post.date}</div>}
+    </>
+  )}
+  {post.paper === 'concert' && (
+    <>
+      <h2>{post.title}</h2>
+      {post.body && <p class="body">{post.body}</p>}
+      {post.date && <div class="date-front">{post.date}</div>}
+    </>
+  )}
+  {post.paper === 'matchbook' && (
+    <>
+      <div class="top">{post.where || 'matches'}</div>
+      <h2>{post.title}</h2>
+      {post.date && <div class="date-front">{post.date}</div>}
+      <div class="striker"></div>
+    </>
+  )}
+  {post.paper === 'ticket' && (
+    <>
+      <div class="stub">ADMIT ONE</div>
+      <h2>{post.title}</h2>
+      {post.body && <div class="body">{post.body}</div>}
+      {(post.date || post.where) && (
+        <div class="meta">
+          {post.date && <span>{post.date}</span>}
+          {post.date && post.where && <span> · </span>}
+          {post.where && <span>{post.where}</span>}
+        </div>
+      )}
+    </>
+  )}
+  {post.paper === 'ribbon' && (
+    <div class="ribbon-shape">
+      <h2>{post.title}</h2>
+      {post.body && <p class="body">{post.body}</p>}
+      {post.date && <div class="date-front">{post.date}</div>}
+    </div>
+  )}
+  {(post.paper === 'a4' || post.paper === 'halfsheet' || post.paper === 'index') && (
+    <>
+      <h2>{post.title}</h2>
+      {post.body && <p class="body">{post.body}</p>}
+      {(post.date || post.where) && (
+        <div class="meta">
+          {post.date && <div>{post.date}</div>}
+          {post.where && <div>@ {post.where}</div>}
+        </div>
+      )}
+    </>
+  )}
+  {hasStack && stackCount && stackCount > 1 && (
+    <span class="stack-count">+{stackCount - 1}</span>
+  )}
+  <button
+    class={`pin-front pin-btn${post.featured ? '' : ' pin-unfeatured'}`}
+    data-id={post.id}
+    data-featured={post.featured ? 1 : 0}
+    aria-label={post.featured ? 'unpin from board' : 'pin to board'}
+    title={post.featured ? 'unpin from board' : 'pin to board'}
+  >{post.featured ? '📍' : '📌'}</button>
+  {reactionTop.length > 0 && (
+    <div class="reaction-badge" aria-hidden="true">
+      {reactionTop.map((r) => (
+        <span class="reaction-badge-item">{r.emoji}{r.count}</span>
+      ))}
+    </div>
+  )}
+</article>

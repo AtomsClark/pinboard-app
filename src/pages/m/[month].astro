@@ -1,0 +1,68 @@
+---
+import Base from '../../layouts/Base.astro';
+import Board from '../../components/Board.astro';
+import { listPosts, listSources } from '../../lib/posts.ts';
+import {
+  thisMonthKey,
+  shiftMonths,
+  fullLabel,
+  shortLabel,
+  monthHref,
+  parseMonthKey,
+  isMonthInBounds,
+} from '../../lib/months.ts';
+
+const monthParam = Astro.params.month ?? '';
+if (!parseMonthKey(monthParam)) {
+  return Astro.redirect('/', 302);
+}
+// If they navigated to the current month archive URL, send them home for canonical-ness.
+if (monthParam === thisMonthKey()) {
+  return Astro.redirect('/', 302);
+}
+if (!isMonthInBounds(monthParam)) {
+  return new Response('not found', { status: 404 });
+}
+
+const monthLabel = fullLabel(monthParam);
+
+const url = new URL(Astro.request.url);
+const sourceFilter = url.searchParams.get('source') ?? undefined;
+const q = url.searchParams.get('q') ?? '';
+const qTitle = url.searchParams.get('qTitle') ?? '';
+const qWhere = url.searchParams.get('qWhere') ?? '';
+const dateFrom = url.searchParams.get('dateFrom') ?? '';
+const dateTo = url.searchParams.get('dateTo') ?? '';
+const paperFilter = url.searchParams.get('paper') ?? '';
+const tagFilter = url.searchParams.get('tag') ?? '';
+const tagsAll = tagFilter.split(/[+,\s]+/).map((s) => s.toLowerCase().replace(/[^a-z0-9-]/g, '')).filter(Boolean);
+const isSearching = !!(q || qTitle || qWhere || dateFrom || dateTo || paperFilter || tagsAll.length);
+
+const posts = await listPosts(Astro.locals, {
+  monthKey: isSearching ? undefined : monthParam,
+  source: sourceFilter,
+  featuredOnly: !isSearching,
+  q: q || undefined, qTitle: qTitle || undefined, qWhere: qWhere || undefined,
+  dateFrom: dateFrom || undefined, dateTo: dateTo || undefined,
+  paper: paperFilter || undefined,
+  tagsAll: tagsAll.length ? tagsAll : undefined,
+});
+const allSources = await listSources(Astro.locals);
+
+// Curated board: collapse all bot subsources into a single "bot" chip.
+// Per-source filtering lives on the back room where the data density needs it.
+const hasBot = allSources.some((s) => s.startsWith('bot:'));
+const filterChips = [
+  { label: 'all', value: null },
+  ...(allSources.includes('manual') ? [{ label: 'originals', value: 'manual' }] : []),
+  ...(hasBot ? [{ label: 'bot', value: 'bot' }] : []),
+];
+
+const prevKey = shiftMonths(monthParam, -1);
+const nextKey = shiftMonths(monthParam, 1);
+const prev = isMonthInBounds(prevKey) ? { href: monthHref(prevKey), label: shortLabel(prevKey) } : undefined;
+const next = isMonthInBounds(nextKey) ? { href: monthHref(nextKey), label: shortLabel(nextKey) } : undefined;
+---
+<Base title={`Pinboard · ${monthLabel}`}>
+  <Board posts={posts} monthKey={monthParam} monthLabel={monthLabel} prev={prev} next={next} filterChips={filterChips} sourceFilter={sourceFilter} q={q} qTitle={qTitle} qWhere={qWhere} dateFrom={dateFrom} dateTo={dateTo} paperFilter={paperFilter} tagFilter={tagFilter} />
+</Base>

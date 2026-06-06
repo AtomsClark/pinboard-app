@@ -1,0 +1,5 @@
+---
+// Canonical /backroom URL — redirect to the current-month back-room page.
+import { thisMonthKey } from '../../lib/months.ts';
+return Astro.redirect(`/backroom/${thisMonthKey()}`, 302);
+---
