@@ -107,12 +107,11 @@ Adjust to make it yours:
 - **Event sources** — `src/bot/sources/`. Add, remove, or retune the scrapers;
   they're independent modules registered in the ingestion pipeline.
 - **Curation** — the back-room-vs-wall promotion heuristic and per-source
-  demotion/feature levers live in the bot/feed layer (see `CLAUDE.md` for the
-  specifics).
+  demotion/feature levers live in the bot/feed layer (`src/bot/` and
+  `src/lib/feed.ts`).
 - **Branding** — `pinboard.club` references, the `MAIL_FROM` address, and the
   city-specific copy/sources are all yours to swap.
 
 ## License
 
-No license is currently attached, which by default means all rights reserved.
-If you'd like to reuse this, open an issue.
+[MIT](LICENSE) — do what you like, no warranty.
